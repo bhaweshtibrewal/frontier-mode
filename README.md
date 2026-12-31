@@ -394,6 +394,9 @@ git clone https://github.com/bhaweshtibrewal/frontier-mode
 Copy `AGENTS.md` to the root of your repo, or merge its sections into the one you have.
 It carries the same method without the hooks.
 
+For **Antigravity (`agy`)**, use the native plugin manifest and hook adapter in
+`adapters/antigravity/` (see `adapters/antigravity/README.md`).
+
 ## Use
 
 The skill loads when a task fits its description. You can also ask for it by name:
