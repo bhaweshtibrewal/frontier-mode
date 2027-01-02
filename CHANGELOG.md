@@ -34,6 +34,15 @@ files first and only what held was changed.
   `${X}git`, `hub push`, `git send-pack`, `git http-push`, git aliases (set in the command or already in the git
   config) and `alias p='git push'` are refused. gh commands that comment on, close or open a pull request or issue,
   start or rerun a workflow, sync, delete or edit a repo, set a secret or create a gist wait too.
+- Fixed (second and third review of the away guard): a long chain of wrappers made the check take minutes or crash,
+  so the hook ran out of time and the command ran. The scan is now linear with a memo, and a check that needs more
+  work, nests deeper or runs longer than its budget refuses, as does any error in the check while away. Also refused
+  now: `bash -euo pipefail -c 'git push'` (an `o` in a short option cluster takes the next word), a git alias in the
+  repository the command uses (`git -C`, `--git-dir`, `--work-tree`, `-c` and every `cd` target; an alias that can
+  not be looked up refuses an unknown subcommand), a shell alias with its tail (`git -c alias.p='!git' p push`), a
+  graphql call whose query is not literal read text (empty, from a file, with `$` outside single quotes or `$(...)`),
+  shell strings handed to `watch`, `parallel`, `flock` and `script` (also `su --command=`) and `push` behind any
+  docker or podman option the guard does not know.
 - Fixed: the pre-push hook let a push through when the hook itself failed, even with protected paths set. It refuses
   now whenever protected paths are set (or cannot be read); without them it still lets the push through and says so.
 - Fixed: a new branch skipped commits that any other remote (a fork) already had. It is checked against the remote being
