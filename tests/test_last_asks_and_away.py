@@ -88,7 +88,7 @@ def test_away_guard_custom_word_pattern_and_off():
 
 
 # Since 0.6.0 (round 3) the guard refuses any outward word anywhere while away, so the last lines of REFUSED were
-# allowed before: a word in a message, a file name, a comment or a here-document, and vercel or wrangler in any form.
+# allowed before: a word in a message, a file name, a comment or a here-document. vercel or wrangler in any form is refused too.
 REFUSED = """git -C /x push origin main
 git --no-pager push
 FOO=1 git push

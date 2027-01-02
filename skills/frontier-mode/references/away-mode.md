@@ -12,10 +12,32 @@ work an away run unless the user used the word. The away guard hook sets a marke
   piece. The limit is a ceiling: more pieces at once, never more helpers for one piece.
 - Each lane works on its own branch or worktree.
 - Never push, merge into a shared branch, apply a live migration, change a live setting, take an open decision or
-  mark anything verified live. The away guard refuses the common commands, opening or commenting on a pull request or issue
-  and every `gh api` call that is not a read; the rule covers the rest. It does not see a shell alias, a script whose
-  name does not say deploy, release, publish or migrate, other web requests (`curl`) or a tool it does not know.
+  mark anything verified live. The rule holds whatever the guard below lets through.
 - A refused action becomes a written command in the one waiting list, with one line on what it does.
+
+## The away guard: a seat belt, not a wall
+
+While away, the away guard hook reads the whole shell command once. It first removes quotes, backslashes, `$'...'`
+escapes, invisible characters and capitals. It refuses the command when any of these stands anywhere in the text:
+
+- an outward word: push, publish, unpublish, deploy, release, merge, migrate, send-pack, http-push
+- a tool whose job is outward: vercel, wrangler, netlify
+- a gh write (`gh pr create`, `merge`, `ready`, `comment`; `gh workflow run`; `gh secret set`; `gh repo delete` or
+  `edit`; and the like), a `gh api` call with a write method or a field (`-X POST`, `-f`, `--input`), a graphql mutation
+- terraform or tofu apply, pulumi up, kubectl apply, helm upgrade, twine upload, alembic upgrade, eas submit and
+  supabase migration up
+- a git subcommand that is not one of git's own, because a git alias can hide a push
+
+Only two local forms do not count: `git stash push` and `git merge-base`, and only when nothing else outward stands in
+the command. False positives are accepted while away: `git commit -m "push later"`, `grep -r deploy .`,
+`cargo build --release`, `cat vercel.json` and a git alias such as `git lg` are refused too. To go on, write the text
+with the file tool and pass the file (`git commit -F file`), use the file tools to read or search, run the command an
+alias stands for or add the command to the waiting list. A command too long or too deeply nested to check, or one
+that breaks the check, is refused as well.
+
+It does not see a command built at run time from a variable or from encoded text, an alias or function defined earlier,
+a script whose name says nothing, other web requests (`curl`) or a tool it does not know. Real protection is branch
+protection on shared branches and tokens without write rights while you are away.
 
 ## The one waiting list
 

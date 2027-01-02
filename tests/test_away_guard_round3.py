@@ -1,6 +1,6 @@
 """Round 3 of the away guard (0.6.0): one normalised word scan instead of a shell parser.
 
-Every bypass from the five automated reviews is here, plus the ways to splice a word that a word scan has to survive,
+Every bypass from the five automated reviews is here. So are the ways to splice a word that a word scan has to survive
 and the time limits. Plain asserts, no test framework."""
 import importlib.util
 import os
@@ -142,6 +142,20 @@ def test_hook_refuses_a_20_kb_command_and_a_broken_check():
     payload["tool_input"]["command"] = "git commit -m 'push later'"
     rc, _, err = run_hook("away_guard.py", payload, home=home)
     assert rc == 2 and "git commit -F" in err, "the note says how to go on: %s" % err
+
+
+def test_custom_deny_pattern_sees_a_padded_command():
+    home = sandbox()
+    env = {"FM_AWAY_DENY": r"\bterraform\s+apply\b"}
+    run_hook("away_guard.py", {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": "away"}, env, home)
+    payload = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "session_id": "s1",
+               "tool_input": {"command": "echo " + "x " * 9000 + "; terraform apply"}}
+    rc, _, err = run_hook("away_guard.py", payload, env, home)
+    assert rc == 2, "a denied command after padding must be refused: %s" % err
+    payload["tool_input"]["command"] = "echo ok; terraform apply"
+    assert run_hook("away_guard.py", payload, env, home)[0] == 2
+    payload["tool_input"]["command"] = "terraform plan"
+    assert run_hook("away_guard.py", payload, env, home)[0] == 0
 
 
 def test_nothing_happens_outside_away_mode():

@@ -147,7 +147,7 @@ questions or small edits. While it is loaded it tells your agent to:
 To turn the skill off, disable the plugin (run `/plugin` and disable `frontier-mode`), or delete the skill folder if
 you copied it by hand.
 
-**The hooks** (in `hooks/`, Python standard library, no network calls, every one fails open):
+**The hooks** (in `hooks/`, Python standard library, no network calls, every one fails open except the away guard while you are away):
 
 | Hook | When it runs | What it does | Off switch |
 |---|---|---|---|
@@ -160,7 +160,7 @@ you copied it by hand.
 | `wrap_trigger.py` | Every prompt | Adds the wrap-up protocol only when your whole message is the wrap phrase (default "wrap up everything"). | `FM_WRAP_TRIGGER=0` |
 | `pre_compact.py` | Before a compaction | Asks the summary to keep the resume pointers, helper states and your decisions in full. | `FM_PRE_COMPACT=0` |
 | `last_asks.py` | End of turn and every prompt | Saves shell commands (fences marked bash, sh, shell, zsh or console) and the closing questions handed to you in one per-session file in `FM_STATE_DIR`; `Next (you): nothing` clears it. When your whole message is "again", shows that file word for word without a model call. | `FM_LAST_ASKS=0` |
-| `away_guard.py` | Every prompt and before shell commands | After you say the away word, refuses common push, merge, deploy, release, publish, apply and migrate commands, opening or commenting on a pull request or issue and every `gh api` call that is not a read, until your next message. Git aliases are looked up. It does not see shell aliases, other web requests (`curl`) or scripts whose name does not say what they do. | `FM_AWAY_GUARD=0` |
+| `away_guard.py` | Every prompt and before shell commands | After you say the away word, refuses any shell command that holds an outward word anywhere (push, merge, publish, deploy, release, migrate), an outward tool (vercel, wrangler, netlify), a gh write, a `gh api` field or write method or a git subcommand that is not git's own (an alias can hide a push), until your next message. A seat belt, not a wall: false positives are accepted (a commit message that says push is refused, the note says how to go on) and it does not see commands built from variables, other web requests (`curl`) or scripts whose name says nothing. Real protection is branch protection and tokens without write rights. | `FM_AWAY_GUARD=0` |
 | `heavy_job_gate.py` | Before heavy shell commands and helper launches | Prints how many heavy jobs the machine can take now (`tools/capacity.py`). A single-file test run and a read-only helper are not heavy. Warns only. | `FM_HEAVY_GATE=0` |
 
 Set these variables in your shell or in the `env` block of your Claude Code `settings.json`. The plugin changes
@@ -235,7 +235,8 @@ The context guard also runs on PreToolUse (Agent, Task) for the launch check.
 For each hook's job and its off switch, see "What this plugin changes" above.
 
 All hooks are plain Python (standard library only, Python 3.8 or newer). Every hook fails open:
-an error prints nothing and never blocks your session.
+an error prints nothing and never blocks your session. The one exception is the away guard while
+you are away: a command it can not check (too long, too deeply nested or an error) is refused.
 
 ### Settings
 
@@ -253,7 +254,7 @@ an error prints nothing and never blocks your session.
 | `FM_BLOCK_AT` | `0` (off) | Context above which a helper launch needs a resume point written in the last `FM_MARKER_TTL_MIN` (30) minutes |
 | `FM_WRAP_PHRASE` | `wrap up everything` | Whole-message phrase for the wrap-up protocol |
 | `FM_AGAIN_WORD` | `again` | Whole-message word that reprints the last asks |
-| `FM_AWAY_WORD`, `FM_AWAY_DENY` | `away`, a built-in list of push, merge, deploy, release, publish, apply and migrate commands | Away mode word and a pattern that replaces the list. A pattern that is not valid leaves the list on |
+| `FM_AWAY_WORD`, `FM_AWAY_DENY` | `away`, a built-in list of outward words, tools and gh writes | Away mode word and a pattern that replaces the list. A pattern that is not valid leaves the list on |
 | `FM_HEAVY_PATTERNS` | common build, test, render and browser commands | What the heavy job gate treats as heavy |
 | `FM_MEM_RESERVE_GB`, `FM_BUILDER_GB`, `FM_DISK_FLOOR_GB`, `FM_BUILDER_DISK_GB`, `FM_CAP` | `4`, `2`, `10`, `3`, `3` | The capacity formula (`references/machine-capacity.md`) |
 | `FM_STALE_DAYS`, `FM_SPLIT_AT_CHARS` | `90`, `20000` | When crew check calls a file stale, and the size cap for context files |
@@ -302,7 +303,7 @@ Agent sessions fail in the same few ways. Frontier Mode fixes these with habits 
 ## What Frontier Mode does not do
 
 - It is not meant for quick questions or small edits. The skill loads for work that runs through helper agents.
-- The hooks make no network calls. They are plain Python on the standard library and every one fails open.
+- The hooks make no network calls. They are plain Python on the standard library and every one fails open, except the away guard while you are away.
 - It does not push, deploy, release or commit to a shared branch unless the user said so or the project's own
   written rules say so.
 - It does not touch settings files or git config. It writes only to the project's task folders and its state folder.

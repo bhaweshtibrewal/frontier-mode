@@ -6,14 +6,15 @@
 | `wrap_trigger.py` | UserPromptSubmit | Wrap-up protocol when the whole message is `FM_WRAP_PHRASE` | `FM_WRAP_TRIGGER=0` |
 | `pre_compact.py` | PreCompact | Keeps the resume pointers in the compaction summary | `FM_PRE_COMPACT=0` |
 | `last_asks.py` | Stop, UserPromptSubmit | Saves shell commands and closing questions handed over; `FM_AGAIN_WORD` reprints them; `Next (you): nothing` clears them | `FM_LAST_ASKS=0` |
-| `away_guard.py` | UserPromptSubmit, PreToolUse (Bash) | After `FM_AWAY_WORD`, refuses common push, merge, publish, deploy, apply and migrate commands, opening or commenting on a pull request or issue, starting a workflow and every `gh api` call that is not a read, until the user is back. Git aliases are looked up. It does not see shell aliases, other web requests or scripts with other names | `FM_AWAY_GUARD=0` |
+| `away_guard.py` | UserPromptSubmit, PreToolUse (Bash) | After `FM_AWAY_WORD`, refuses any command that holds an outward word, an outward tool, a gh write or a git subcommand that is not git's own, anywhere in its text, until the user is back. A seat belt, not a wall: false positives are accepted; see `references/away-mode.md` | `FM_AWAY_GUARD=0` |
 | `heavy_job_gate.py` | PreToolUse (Bash, Agent, Task) | Prints the capacity line before heavy jobs (a single-file test run and a read-only helper are not heavy); warns only | `FM_HEAVY_GATE=0` |
 | `no_idle_stop.py` | Stop | Blocks an idle stop once; only words in your own Next (me) items count as running, and `BLOCKED:` must start a line | `FM_NO_IDLE=0` |
 | `after_compact.py` | SessionStart (compact) | Re-read state files | `FM_AFTER_COMPACT=0` |
 | `skill_router.py` | UserPromptSubmit | Names the top two matching skills | `FM_SKILL_ROUTER=0` |
 | `agent_tag_guard.py` | PreToolUse (Agent, Task) | Refuses untagged helper launches | off unless `FM_TAG_GUARD=1` |
 
-All hooks use the Python standard library only and fail open: an error never blocks a session.
+All hooks use the Python standard library only and fail open: an error never blocks a session. The one exception is
+the away guard while the user is away: a command it can not check is refused.
 Tools (Frontier Mode's own `tools/` folder: two levels above the skill's folder in a plugin install,
 `~/.claude/frontier-mode/tools` in a manual copy): `crew_check.py` (setup, crew check,
 merge, log), `capacity.py` (heavy-job capacity). Opt-in per

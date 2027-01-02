@@ -11,8 +11,8 @@ note to write the command into the user's waiting list instead. Outside away mod
 It is a seat belt against mistakes, not a wall against somebody who wants around it. It does not try to read the shell
 the way the shell does (every such reader differs from the shell somewhere). It reads the whole command text once:
   1. Quotes, backslashes, $'...' escapes, invisible format characters, wide or styled letters and capitals are
-     normalised. The text is read three ways: with every $NAME, ${...}, $(...) and backtick part kept, deleted and
-     replaced by a space, and brace lists ({a,b}, {1..3}) are spelled out. Words are runs of a-z and 0-9.
+     normalised. The text is read three ways: with every $NAME, ${...}, $(...) and backtick part kept, deleted or
+     replaced by a space. Brace lists ({a,b}, {1..3}) are spelled out. Words are runs of a-z and 0-9.
   2. Refused when any of these stands anywhere, also inside a message, a comment or a here-document:
      push, publish, unpublish, deploy, release, merge, migrate, send-pack, http-push; vercel, wrangler, netlify;
      gh with a pr, issue, workflow, run, repo, secret, variable, gist or label word that writes; gh api with a write
@@ -33,7 +33,7 @@ Environment:
   FM_STATE_DIR       folder for the marker (same default as the context guard)
 
 The check is linear in the length of the command. A command longer than MAX_WORK characters, with more than
-MAX_WRAPPERS wrapper words or MAX_SHELLS shell words, or brace lists that spell out too much, is refused while away. So
+MAX_WRAPPERS wrapper words or MAX_SHELLS shell words or brace lists that spell out too much, is refused while away. So
 is a command whose check breaks: a hook that fails or runs out of time would let the command run.
 
 Standard library only. Bad input never blocks outside away mode. When the state folder is unsafe the guard cannot be
@@ -390,12 +390,14 @@ def on_bash(data):
         command = args.get("command")
         if not isinstance(command, str):
             return 0
+        if len(command) > MAX_WORK:  # before either matcher, so padding never hides a command from FM_AWAY_DENY
+            raise TooMuch()
         own = os.environ.get("FM_AWAY_DENY", "")
         try:
             deny = re.compile(own, re.I) if own else None
         except re.error:
             deny = None
-        hit = deny.search(command[:MAX_WORK]) is not None if deny else refused(command)
+        hit = deny.search(command) is not None if deny else refused(command)
     except TooMuch:
         sys.stderr.write("[frontier-mode away guard] Refused while the user is away: this command is too long or too "
                          "deeply nested to check. Split it into smaller commands, or add it to the waiting list for "
@@ -407,8 +409,8 @@ def on_bash(data):
         return 2
     if hit:
         sys.stderr.write("[frontier-mode away guard] Refused while the user is away: this command holds a word that "
-                         "pushes, merges, publishes, deploys or changes something shared or live, or a git subcommand "
-                         "that may be an alias. Add it to the waiting list for the user instead. If the word is only in "
+                         "pushes, merges, publishes, deploys or changes something shared or live (or a git subcommand "
+                         "that may be an alias). Add it to the waiting list for the user instead. If the word is only in "
                          "a text (a commit message, a note), write that text with the file tool and pass the file "
                          "(git commit -F file). For a git alias, run the command it stands for.\n")
         return 2

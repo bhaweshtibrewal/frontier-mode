@@ -43,6 +43,12 @@ files first and only what held was changed.
   graphql call whose query is not literal read text (empty, from a file, with `$` outside single quotes or `$(...)`),
   shell strings handed to `watch`, `parallel`, `flock` and `script` (also `su --command=`) and `push` behind any
   docker or podman option the guard does not know.
+- Changed (away guard, round 3): five reviews in a row found new ways past a guard that tried to read the shell exactly,
+  so it no longer tries. While away it normalises the whole command once and refuses any outward word, outward tool,
+  gh write or git subcommand that is not git's own, anywhere in the text. It is a seat belt, not a wall: false
+  positives are accepted (a commit message that says push, `grep -r deploy`, `vercel logs`, any git alias), and the note
+  says how to go on. A command over 16,000 characters or nested too deep is refused in well under a second. Real
+  protection is branch protection and tokens without write rights.
 - Fixed: the pre-push hook let a push through when the hook itself failed, even with protected paths set. It refuses
   now whenever protected paths are set (or cannot be read); without them it still lets the push through and says so.
 - Fixed: a new branch skipped commits that any other remote (a fork) already had. It is checked against the remote being
