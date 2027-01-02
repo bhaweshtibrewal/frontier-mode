@@ -21,16 +21,18 @@ time after a pipe). It does not try to read the shell the way the shell does. It
      replaced by a space. Each quote level a nested shell would remove is read, and all of it again with every
      backslash escape decoded the way printf and echo -e would. Brace lists ({a,b}, {1..3}) are spelled out last and
      counted before they are built. Words are runs of a-z and 0-9.
-  2. Each segment (the text between && ; | a backtick or a new line) is refused when any of these stands in it, also
-     inside a note or a here-document: push, publish, unpublish, deploy, release, merge, migrate, send-pack,
-     http-push; vercel, wrangler or netlify with anything but their own read commands (vercel ls, wrangler whoami,
-     wrangler deploy --dry-run, netlify status and a few more); gh with a pr, issue, workflow, run, repo, secret,
-     variable, gist or label word that writes; gh api with a write method, or a field (-f, -F, --field, --raw-field,
-     --input) without -X GET; graphql with mutation; terraform or tofu with apply or destroy; pulumi up or destroy;
-     kubectl, helm, twine, alembic, eas, supabase and hub with their writing words (kubectl get deploy only reads);
-     railway up; docker with type=registry; mail, mailx or sendmail in command position (also after sh -c or find
-     -exec). With a shell, xargs, parallel, eval or source word in the command a tool and its verb count across
-     segments.
+  2. Each segment (the text between && ; | a lone & a backtick or a new line; 2>&1, &> and >& are redirects) is
+     refused when any of these stands in it, also inside a note or a here-document: push, publish, unpublish, deploy,
+     release, merge, migrate, send-pack, http-push; vercel, wrangler or netlify (also ntl, netlify-cli and .js or
+     .cmd forms) with anything but their own read commands (vercel ls, wrangler whoami, wrangler deploy --dry-run,
+     netlify status and a few more; wrangler dev with any --remote or -r form is refused, and so is a command word
+     naming one of these tools in any other form); a read exemption (--dry-run, gh api -X GET) holds only up to the
+     next ( ) & ; | of its command; gh with a pr, issue, workflow, run, repo, secret, variable, gist or label word
+     that writes; gh api with a write method, or a field (-f, -F, --field, --raw-field, --input) without -X GET;
+     graphql with mutation; terraform or tofu with apply or destroy; pulumi up or destroy; kubectl, helm, twine,
+     alembic, eas, supabase and hub with their writing words (kubectl get deploy only reads); railway up; docker with
+     type=registry; mail, mailx or sendmail in command position (also after sh -c or find -exec). With a shell,
+     xargs, parallel, eval or source word in the command a tool and its verb count across segments.
   3. A git command whose subcommand is not one of git's own is refused, because a git alias can hide a push. It is
      read on the quote-free views; a view with each quoted span as one word only clears a hit whose git words all
      have their own subcommand there (git -c user.name="A B" commit is a commit, bash -c 'git p' is refused).
@@ -572,28 +574,70 @@ CLI_READS = {
     "wrangler": {"--version", "-v", "--help", "help", "whoami", "dev"},
     "netlify": {"--version", "--help", "help", "status"},
 }
+CLI_ALIASES = {"ntl": "netlify", "netlify-cli": "netlify"}
+CLI_WORDS = set(CLI_READS) | set(CLI_ALIASES)
+# A lone & (background) ends a command like ; does. 2>&1, &> and >& are redirects and && is its own break. A & glued
+# on both sides (a=1&b=2 in a URL) does not split, so a write option after it still counts.
+SEGMENT_BREAK = re.compile(r"&&|(?<![<>&|])&(?![&>])(?:(?<=\s&)|(?=\s|$))|[;|`\n]+")
+
+
+def _cli_tool(name):
+    """The deploy tool a command name stands for: netlify-cli@17, ntl.cmd and netlify.js are all netlify."""
+    name = name.split("@")[0]
+    for suffix in (".js", ".cmd"):
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+    return CLI_ALIASES.get(name, name)
+
+
+def _invocation(chunks, i):
+    """The chunks of the command that starts at chunks[i], up to the next ( ) & ; | newline or backtick. A & next to
+    < or > (2>&1, &>, >&) is a redirect and does not end it."""
+    j = i + 1
+    while j < len(chunks):
+        c = chunks[j]
+        if c == "&" and (chunks[j - 1] in ("<", ">") or chunks[j + 1:j + 2] == [">"]):
+            j += 1
+            continue
+        if c in COMMAND_BREAK:
+            break
+        j += 1
+    return chunks[i:j]
+
+
+def _remote(args):
+    """wrangler dev with --remote, --remote=<anything but false>, -r or a short flag cluster holding r (-rl)."""
+    return any(c == "--remote" or (c.startswith("--remote=") and c != "--remote=false")
+               or re.fullmatch(r"-[a-z]*r[a-z]*", c) for c in args)
 
 
 def _segment_refused(view, feeders):
-    """One command segment (the text between && ; | a backtick or a new line) of a view."""
+    """One command segment (the text between && ; | a lone & a backtick or a new line) of a view."""
     _tick()
     chunks = CHUNK.findall(view)
     names = [os.path.basename(c) for c in chunks]
     if "docker" in names and any("type=registry" in c for c in chunks):
         return True
-    # Remove only the local verb. Other outward actions still count.
+    # Fail closed: a command word that names a deploy tool (wrangler.bat, vercel.exe) but is not one of the forms read
+    # below is refused, since its read commands cannot be recognised.
+    for word in _command_words(view):
+        name = os.path.basename(word)
+        if set(WORD.findall(name)) & CLI_WORDS and _cli_tool(name) not in CLI_READS:
+            return True
+    # Remove only the local verb. Other outward actions still count. Each exemption holds for its own invocation only.
     for i, name in enumerate(names):
-        tool = name.split("@")[0]
+        tool = _cli_tool(name)
         if tool not in CLI_READS:
             continue
-        verb = chunks[i + 1] if i + 1 < len(chunks) else ""
-        if verb in CLI_READS[tool] and not (verb == "dev" and "--remote" in chunks):
+        call = _invocation(chunks, i)
+        verb = call[1] if len(call) > 1 else ""
+        if verb in CLI_READS[tool] and not (verb == "dev" and _remote(call[2:])):
             continue
         if tool == "wrangler":
-            if chunks[i + 1:i + 3] == ["deployments", "list"] or chunks[i + 1:i + 4] == ["d1", "migrations", "list"]:
+            if call[1:3] == ["deployments", "list"] or call[1:4] == ["d1", "migrations", "list"]:
                 continue
-            dry = [k for k, c in enumerate(chunks) if c == "--dry-run"]
-            if verb == "deploy" and dry and all(chunks[k + 1:k + 2] not in (["false"], ["0"]) for k in dry):
+            dry = [k for k, c in enumerate(call) if c == "--dry-run"]
+            if verb == "deploy" and dry and all(call[k + 1:k + 2] not in (["false"], ["0"]) for k in dry):
                 chunks[i + 1] = ""
                 continue
         return True
@@ -602,8 +646,11 @@ def _segment_refused(view, feeders):
             if chunks[i - 1] in ("get", "describe") and chunk.split("/")[0].split(",")[0] == "deploy":
                 chunks[i] = ""
     # A GET endpoint can itself end in /merge. The method and fields decide whether it writes.
-    if names[:2] == ["gh", "api"] and not _gh_api_writes(chunks):
-        chunks = [c[:-6] if c.endswith("/merge") else c for c in chunks]
+    # The first command only, and only up to its end: a GET there says nothing about a later gh api.
+    if names[:2] == ["gh", "api"]:
+        call = _invocation(chunks, 0)
+        if not _gh_api_writes(call):
+            chunks = [c[:-6] if k < len(call) and c.endswith("/merge") else c for k, c in enumerate(chunks)]
     view = " ".join(chunks)
     tokens = WORD.findall(view)
     words = set(tokens) | {a + "-" + b for a, b in zip(tokens, tokens[1:])}
@@ -621,7 +668,8 @@ def _segment_refused(view, feeders):
     if "gh" in words:
         if any(group in words and words & verbs for group, verbs in GH_WRITES.items()):
             return True
-        if "api" in words and _gh_api_writes(chunks):
+        if "api" in words and (_gh_api_writes(chunks) or any(
+                _gh_api_writes(_invocation(chunks, k)) for k, n in enumerate(names) if n == "gh")):
             return True
     return False
 
@@ -636,7 +684,7 @@ def _view_refused(view):
     # With a feeder (echo apply | xargs terraform) a tool and its verb may stand in different segments.
     if feeders and any(words & tools and words & verbs for tools, verbs in PAIRS):
         return True
-    return any(_segment_refused(part, feeders) for part in re.split(r"&&|[;|`\n]+", view) if part.strip())
+    return any(_segment_refused(part, feeders) for part in SEGMENT_BREAK.split(view) if part.strip())
 
 
 def _git_words(chunks):

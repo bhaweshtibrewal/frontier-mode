@@ -15,6 +15,10 @@ Away guard only (still experimental and off unless `FM_AWAY_GUARD=on`). From an 
   deployments list`, `wrangler deploy --dry-run`, `netlify status`, `kubectl get deploy` plus `gh api -X GET` with
   fields. Bare `vercel`, `vercel --prod`, `wrangler deploy`, `wrangler dev --remote` and `netlify deploy` are still
   refused.
+- A `--dry-run` or `gh api -X GET` read holds only up to the next `&`, `(` or `)` of its command, so `wrangler
+  deploy --dry-run & wrangler deploy` is refused (`2>&1` stays a redirect). `wrangler dev` with `--remote=...`, `-r`
+  or `-rl` is refused. `ntl`, `netlify-cli` and `.js` or `.cmd` forms read as netlify; any other command word naming
+  a deploy tool is refused.
 - Replay on the same 3,288 real commands: 1,543 refused (46.9 percent), 0.6.0 refused 1,585 (48.2 percent). None of
   the 42 commands it now allows was outward and nothing new is refused. Every push, `gh pr merge`, `npx wrangler
   deploy` and `wrangler delete` in the replay is still refused. Most refusals that remain come from words in notes and
