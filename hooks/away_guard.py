@@ -56,6 +56,8 @@ TAKES_VALUE = {"git": {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "-
                "kubectl": {"-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server"},
                "helm": {"-n", "--namespace", "--kube-context", "--kubeconfig"},
                "docker": {"-H", "--host", "-c", "--context", "-l", "--log-level", "--config"}, "gh": {"-R", "--repo"},
+               "podman": {"-c", "--connection", "--log-level", "--url", "--identity", "--root", "--runroot", "--storage-driver",
+                          "--cgroup-manager", "--events-backend", "--module", "--ssh"},
                "docker-compose": {"-f", "--file", "-p", "--project-name", "--env-file", "--profile", "--project-directory"},
                "make": {"-C", "-f", "--directory", "--file", "--makefile"},
                "alembic": {"-c", "--config", "-n", "--name", "-x"}, "wrangler": {"-c", "--config", "-e", "--env", "--cwd"},

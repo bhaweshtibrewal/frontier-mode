@@ -80,7 +80,8 @@ def test_away_guard_gh_api_refuses_every_write_but_graphql_reads():
 
 def test_away_guard_compose_push_anywhere_behind_the_tool():
     refused_and_allowed(["podman-compose -f prod.yml push web", "podman-compose --project-name x push",
-                         "docker-compose --ansi never push", "podman compose -f x.yml push"],
+                         "docker-compose --ansi never push", "podman compose -f x.yml push",
+                         "podman --log-level debug push x", "podman --connection x compose push"],
                         ["docker-compose up push-svc", "podman compose up", "podman-compose -f prod.yml up -d"])
 
 
@@ -135,9 +136,10 @@ def new_repo():
 
 def run_pre_push(repo, stdin, remote="origin", env=None):
     clean = {k: v for k, v in os.environ.items() if not k.startswith(("FM_", "PYTHON", "LC_", "LANG"))}
-    clean.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", LC_ALL="en_US.UTF-8", PYTHONUTF8="0")
+    clean.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", LC_ALL="en_US.UTF-8")
     clean.update(env or {})
-    proc = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "git-hooks", "pre-push"), remote, "x"],
+    # -X utf8=0: stdin is read strictly, so broken bytes make the hook fail (UTF-8 mode would let them through)
+    proc = subprocess.run([sys.executable, "-I", "-X", "utf8=0", os.path.join(ROOT, "git-hooks", "pre-push"), remote, "x"],
                           input=stdin, cwd=repo, capture_output=True, env=clean)
     return proc.returncode, proc.stderr.decode("utf-8", "replace")
 
