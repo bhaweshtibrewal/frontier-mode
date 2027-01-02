@@ -7,24 +7,30 @@ the away word means the user is back: the marker is cleared.
 
 PreToolUse (Bash): refusals are EXPERIMENTAL and OFF unless FM_AWAY_GUARD=on. Off, every command passes and the agent
 is told once per away session that outward actions wait for the user. On, while the marker is set, a command that
-holds an outward word anywhere is refused (exit 2), with a note to write the command into the user's waiting list
+matches an outward action is refused (exit 2), with a note to write the command into the user's waiting list
 instead. Outside away mode the hook does nothing.
 
 It is a tripwire for ACCIDENTAL outward actions, not a security boundary: interpreters and scripts still run while
 away (python3 x.py can do anything), so it never tries to stop somebody who wants around it. Measured on 3,288 real
-commands it refuses 48 percent, most of them false (an outward word in a path, note, pattern or commit message). It
-does not try to read the shell the way the shell does. It reads the whole command text once:
+commands it refuses 47 percent, most of them false (an outward word in a path, note or heredoc; a name built at run
+time after a pipe). It does not try to read the shell the way the shell does. It reads the command text like this:
+  0. A quoted commit message (git commit -m "...") and a grep pattern are data: each is read as a plain word. Not when
+     the span holds $( or a backtick, runs over a line end or the command holds $'...'.
   1. Quotes, backslashes, $'...' escapes, invisible format characters, wide or styled letters and capitals are
      normalised. The text is read three ways: with every $NAME, ${...}, $(...) and backtick part kept, deleted or
      replaced by a space. Each quote level a nested shell would remove is read, and all of it again with every
      backslash escape decoded the way printf and echo -e would. Brace lists ({a,b}, {1..3}) are spelled out last and
      counted before they are built. Words are runs of a-z and 0-9.
-  2. Refused when any of these stands anywhere, also inside a message, a comment or a here-document:
-     push, publish, unpublish, deploy, release, merge, migrate, send-pack, http-push; vercel, wrangler, netlify;
-     gh with a pr, issue, workflow, run, repo, secret, variable, gist or label word that writes; gh api with a write
-     method or a field (-f, -F, --field, --raw-field, --input); graphql with mutation; terraform or tofu with apply or
-     destroy; pulumi up or destroy; kubectl, helm, twine, alembic, eas, supabase and hub with their writing words.
-     Also refused are railway up, registry exports from docker buildx build and mail, mailx or sendmail in command position.
+  2. Each segment (the text between && ; | a backtick or a new line) is refused when any of these stands in it, also
+     inside a note or a here-document: push, publish, unpublish, deploy, release, merge, migrate, send-pack,
+     http-push; vercel, wrangler or netlify with anything but their own read commands (vercel ls, wrangler whoami,
+     wrangler deploy --dry-run, netlify status and a few more); gh with a pr, issue, workflow, run, repo, secret,
+     variable, gist or label word that writes; gh api with a write method, or a field (-f, -F, --field, --raw-field,
+     --input) without -X GET; graphql with mutation; terraform or tofu with apply or destroy; pulumi up or destroy;
+     kubectl, helm, twine, alembic, eas, supabase and hub with their writing words (kubectl get deploy only reads);
+     railway up; docker with type=registry; mail, mailx or sendmail in command position (also after sh -c or find
+     -exec). With a shell, xargs, parallel, eval or source word in the command a tool and its verb count across
+     segments.
   3. A git command whose subcommand is not one of git's own is refused, because a git alias can hide a push. It is
      read on the quote-free views; a view with each quoted span as one word only clears a hit whose git words all
      have their own subcommand there (git -c user.name="A B" commit is a commit, bash -c 'git p' is refused).
@@ -37,7 +43,7 @@ does not try to read the shell the way the shell does. It reads the whole comman
      a %b or \\0NNN escape, or a doubled backslash, next to a shell word, eval, source, $( or a backtick.
   5. Two local forms do not count: "git stash push" and "git merge-base", and only when no shell, xargs, parallel,
      eval or source word stands in the command (echo stash push | xargs -n1 git is a push). Any other word refuses.
-False positives are accepted while away: a commit message that says "push" is refused, the note says how to go on.
+False positives are accepted while away: a note that says "push" is refused, the note says how to go on.
 What it does not see: a command built at run time from a variable or from encoded text (x | sh runs it), an alias or
 function defined earlier, a script or project script (npm run x) whose name says nothing, a builtin that runs a string it is given (x | trap '$0' EXIT, coproc),
 other web requests (curl) and tools it does not know. For those the rule in
@@ -77,8 +83,7 @@ DEADLINE = 2.0         # seconds the check may take (FM_AWAY_DEADLINE); a hook t
 DEADLINE_MAX = 8.0     # the hook's own timeout is 10 seconds
 
 OUTWARD = {"push", "publish", "unpublish", "deploy", "release", "merge", "migrate", "send-pack", "http-push"}
-OUTWARD_TOOLS = {"vercel", "wrangler", "netlify"}
-# (tools, words): refused when one of the tools and one of the words both stand anywhere in the command.
+# (tools, words): refused when one of the tools and one of the words both stand in one segment.
 PAIRS = [({"terraform", "tofu"}, {"apply", "destroy"}), ({"pulumi"}, {"up", "destroy"}),
          ({"kubectl"}, {"apply", "create", "delete", "replace", "patch", "scale", "set", "edit", "rollout"}),
          ({"helm"}, {"install", "upgrade", "uninstall", "rollback"}), ({"twine"}, {"upload"}),
@@ -91,7 +96,6 @@ GH_WRITES = {"pr": {"merge", "create", "new", "ready", "close", "reopen", "comme
              "repo": {"sync", "delete", "archive", "unarchive", "rename", "edit", "create", "new", "fork"},
              "secret": {"set", "delete", "remove"}, "variable": {"set", "delete", "remove"},
              "gist": {"create", "new", "edit", "delete"}, "label": {"create", "edit", "delete", "clone"}}
-WRITE_METHODS = {"post", "put", "patch", "delete"}
 WRAPPERS = set("sudo doas su runuser env nice nohup timeout gtimeout time command exec eval xargs watch parallel flock "
                "script stdbuf ionice taskset setsid unbuffer chronic caffeinate arch xcrun proxychains proxychains4 "
                "torsocks ssh npx bunx uvx pipx".split())
@@ -379,25 +383,29 @@ def _views(text):
 
 def _gh_api_writes(chunks):
     """True when a gh api option asks for a write: a field, an input file or a method other than GET."""
+    fields = get = False
     for k, c in enumerate(chunks):
         if c.startswith(("--field", "--raw-field", "--input")):
-            return True
+            fields = True
         if c == "--method" or c.startswith("--method="):
             value = c[9:] if "=" in c else (chunks[k + 1] if k + 1 < len(chunks) else "")
             if value != "get":
                 return True
+            get = True
         elif c.startswith("-") and not c.startswith("--"):
             for j, ch in enumerate(c[1:], 1):  # a cluster like -ixpost or -fbase=main
                 if ch == "f":
-                    return True
+                    fields = True
+                    break
                 if ch == "x":
                     value = c[j + 1:].lstrip("=") or (chunks[k + 1] if k + 1 < len(chunks) else "")
                     if value != "get":
                         return True
+                    get = True
                     break
                 if not ch.isalpha():
                     break
-    return False
+    return fields and not get
 
 
 def _git_unknown(chunks, names=()):
@@ -454,6 +462,7 @@ def _command_words(view):
     env, xargs ...) in the same command, with no option parsing. A redirect (2>&1 >f <f) does not start the command.
     A backtick in command position is kept as a word too. No quote is tracked: a quoted ( or | also starts a
     command here, which refuses more but never hides one."""
+    shell = find = False
     words, start, wrapped, target, prev = [], True, False, False, ""
     for i, raw in enumerate(CHUNK.findall(view)):
         if not i & 255:
@@ -466,6 +475,7 @@ def _command_words(view):
         if raw in COMMAND_BREAK:
             if raw == "`" and (start or wrapped) and not target:
                 words.append(raw)
+            shell = find = False
             start, wrapped, target = True, False, False
             continue
         if raw in ("<", ">"):
@@ -480,7 +490,12 @@ def _command_words(view):
             continue
         if (start or wrapped) and os.path.basename(c) in WRAPPERS:
             wrapped = True
-        start = False
+        if start or wrapped:
+            name = os.path.basename(c)
+            shell = name in ESCAPE_RUNNERS or name in {"posh", "pdksh", "nu", "pwsh"}
+            find = find or name == "find"
+        start = bool((shell and re.fullmatch(r"-[a-z]*c[a-z]*", c)) or
+                     (find and c in {"-exec", "-execdir", "-ok", "-okdir"}))
     return words
 
 
@@ -550,42 +565,53 @@ def feeds_text(command):
     return _feeds(command, *_expanded(command))
 
 
-def _registry_export(chunks):
-    build = False
-    for i, chunk in enumerate(chunks):
-        if not i & 255:
-            _tick()
-        if chunk in COMMAND_BREAK:
-            build = False
-        elif os.path.basename(chunk) == "docker" and chunks[i+1:i+3] == ["buildx", "build"]:
-            build = True
-        elif build:
-            option, _, value = chunk.partition("=")
-            if option in ("--output", "-o"):
-                if chunk == option and i + 1 < len(chunks):
-                    value = chunks[i + 1]
-                if "type=registry" in value.split(","):
-                    return True
-    return False
+# Subcommands of deploy tools that only read. Bare vercel deploys, and so does vercel with a word it does not know (a
+# path), so only its own read commands pass. wrangler dev --remote uploads a preview and is refused.
+CLI_READS = {
+    "vercel": {"--version", "-v", "--help", "help", "ls", "list", "whoami", "inspect", "logs"},
+    "wrangler": {"--version", "-v", "--help", "help", "whoami", "dev"},
+    "netlify": {"--version", "--help", "help", "status"},
+}
 
 
-def _view_refused(view):
+def _segment_refused(view, feeders):
+    """One command segment (the text between && ; | a backtick or a new line) of a view."""
     _tick()
     chunks = CHUNK.findall(view)
     names = [os.path.basename(c) for c in chunks]
-    if sum(1 for c in names if c in WRAPPERS) > MAX_WRAPPERS or sum(1 for c in names if c in SHELLS) > MAX_SHELLS:
-        raise TooMuch()
+    if "docker" in names and any("type=registry" in c for c in chunks):
+        return True
+    # Remove only the local verb. Other outward actions still count.
+    for i, name in enumerate(names):
+        tool = name.split("@")[0]
+        if tool not in CLI_READS:
+            continue
+        verb = chunks[i + 1] if i + 1 < len(chunks) else ""
+        if verb in CLI_READS[tool] and not (verb == "dev" and "--remote" in chunks):
+            continue
+        if tool == "wrangler":
+            if chunks[i + 1:i + 3] == ["deployments", "list"] or chunks[i + 1:i + 4] == ["d1", "migrations", "list"]:
+                continue
+            dry = [k for k, c in enumerate(chunks) if c == "--dry-run"]
+            if verb == "deploy" and dry and all(chunks[k + 1:k + 2] not in (["false"], ["0"]) for k in dry):
+                chunks[i + 1] = ""
+                continue
+        return True
+    if "kubectl" in names:  # kubectl get deploy, get deploy/x, describe deploy x: the resource name, not an action
+        for i, chunk in enumerate(chunks[1:], 1):
+            if chunks[i - 1] in ("get", "describe") and chunk.split("/")[0].split(",")[0] == "deploy":
+                chunks[i] = ""
+    # A GET endpoint can itself end in /merge. The method and fields decide whether it writes.
+    if names[:2] == ["gh", "api"] and not _gh_api_writes(chunks):
+        chunks = [c[:-6] if c.endswith("/merge") else c for c in chunks]
+    view = " ".join(chunks)
     tokens = WORD.findall(view)
     words = set(tokens) | {a + "-" + b for a, b in zip(tokens, tokens[1:])}
     # The two local forms do not count (every other word does). They count again when a feeder stands anywhere.
-    rest = tokens if words & FEEDERS else WORD.findall(LOCAL_FORMS.sub(" git ", view))
+    rest = tokens if feeders else WORD.findall(LOCAL_FORMS.sub(" git ", view))
     if (set(rest) | {a + "-" + b for a, b in zip(rest, rest[1:])}) & OUTWARD:
         return True
-    if words & OUTWARD_TOOLS:
-        return True
     if any(words & tools and words & verbs for tools, verbs in PAIRS):
-        return True
-    if "docker" in words and _registry_export(chunks):
         return True
     mailers = {"mail", "mailx", "sendmail"}
     if words & mailers and any(os.path.basename(c) in mailers for c in _command_words(view)):
@@ -595,9 +621,22 @@ def _view_refused(view):
     if "gh" in words:
         if any(group in words and words & verbs for group, verbs in GH_WRITES.items()):
             return True
-        if "api" in words and (words & WRITE_METHODS or _gh_api_writes(chunks)):
+        if "api" in words and _gh_api_writes(chunks):
             return True
     return False
+
+
+def _view_refused(view):
+    _tick()
+    names = [os.path.basename(c) for c in CHUNK.findall(view)]
+    if sum(c in WRAPPERS for c in names) > MAX_WRAPPERS or sum(c in SHELLS for c in names) > MAX_SHELLS:
+        raise TooMuch()
+    words = set(WORD.findall(view))
+    feeders = words & FEEDERS
+    # With a feeder (echo apply | xargs terraform) a tool and its verb may stand in different segments.
+    if feeders and any(words & tools and words & verbs for tools, verbs in PAIRS):
+        return True
+    return any(_segment_refused(part, feeders) for part in re.split(r"&&|[;|`\n]+", view) if part.strip())
 
 
 def _git_words(chunks):
@@ -622,12 +661,54 @@ def _git_refused(command, views):
     return _git_words(chunks) < most or _git_unknown(chunks, [os.path.basename(c) for c in chunks])
 
 
+# Literal arguments that are only data: a quoted commit message (git commit -m "...") and a grep pattern. They are
+# read on the raw command before quotes are removed and replaced by a plain word. A span that holds $( or a
+# backtick, spans a line (a # comment with an apostrophe can pair with a quote lines later) or sits in a command
+# with $'...' (whose \' the pattern below does not read) is never replaced.
+ARGUMENT = re.compile(r"""'(?:[^']*)'|"(?:[^"\\]|\\.)*"|\\.|[;&|()\n`]|[^\s'"\\;&|()`]+""")
+GIT_MESSAGE = re.compile(r"-[a-z]*m|--message=?")
+
+
+def _mask_literals(command):
+    if "$'" in command:
+        return command
+    parts, args, last = [], [], 0
+    for i, match in enumerate(ARGUMENT.finditer(command)):
+        if not i & 255:
+            _tick()
+        token = match.group()
+        if token in COMMAND_BREAK:
+            args.clear()
+            continue
+        quoted = token[0] in "'\""
+        if not quoted and not (token.isalnum() and args and (args[0] == "grep" or args[-1] == "--grep")):
+            args.append(os.path.basename(token))
+            continue
+        glued = match.start() > 0 and not command[match.start() - 1].isspace()
+        git = args[:1] == ["git"]
+        message = bool(git and "commit" in args and args and GIT_MESSAGE.fullmatch(args[-1]))
+        # Plain grep runs nothing it is given. git grep -O<pager> does, so a glued git value is left alone.
+        pattern = args[:1] == ["grep"] or (git and args[-1:] in (["--grep"], ["--grep="]))
+        pattern = pattern or (git and "grep" in args and not glued)
+        if quoted and ("\n" in token or "$(" in token or "`" in token) or not (message or pattern):
+            args.append(token)
+            continue
+        parts.extend((command[last:match.start()], "q"))
+        last = match.end()
+        args.append("q")
+    return "".join(parts) + command[last:]
+
+
 def refused(command):
     """True when the command holds an outward word, a git subcommand that is not git's own or trips rule 4. Raises
     TooMuch when the command is too long or too deep to check: the caller refuses then."""
     views, spelled = _expanded(command)
-    return (_feeds(command, views, spelled) or any(_view_refused(v) for v in views + spelled)
-            or _git_refused(command, views + spelled))
+    if _feeds(command, views, spelled):
+        return True
+    masked = _mask_literals(command)
+    if masked != command:
+        views, spelled = _expanded(masked)
+    return any(_view_refused(v) for v in views + spelled) or _git_refused(masked, views + spelled)
 
 
 def _state_dir():

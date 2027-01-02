@@ -7,7 +7,7 @@ metadata:
   source: "https://github.com/bhaweshtibrewal/frontier-mode"
   publisher: "Bhawesh Tibrewal"
   license: "Apache-2.0"
-  version: "0.6.0"
+  version: "0.6.1"
 ---
 
 # Frontier Mode
@@ -51,7 +51,7 @@ copy (README) and `tools/` in a clone of the repo. It is never a `tools/` folder
 - You are about to brief or launch a helper, or the work spans several helpers or sessions.
 - The context guard says context is large, a compaction just happened or the user says the wrap phrase.
 - The user says the away word. (Its guard is experimental and off by default; `FM_AWAY_GUARD=on` turns it on. A
-  replay refused 48 percent of ordinary commands, most of them false. It is a tripwire for accidental pushes and
+  replay refused 47 percent of ordinary commands, most of them false. It is a tripwire for accidental pushes and
   deploys, not a security boundary.)
 
 Not for quick answers, look-ups or small edits. A small edit needs no helper, card or record, but it still gets the

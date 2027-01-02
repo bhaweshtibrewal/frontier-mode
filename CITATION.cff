@@ -9,7 +9,7 @@ authors:
 repository-code: "https://github.com/bhaweshtibrewal/frontier-mode"
 url: "https://github.com/bhaweshtibrewal/ai-agents"
 license: Apache-2.0
-version: "0.6.0"
+version: "0.6.1"
 date-released: 2027-01-02
 keywords:
   - "frontier mode for AI coding agents"

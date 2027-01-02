@@ -102,9 +102,10 @@ def test_review_8_brace_counts_escapes_and_local_position():
         assert decide(guard, command), "too many brace words must refuse: %r" % command[:30]
         assert time.monotonic() - start < 0.1, "brace words must be counted before they are built"
     check(["printf 'git pu\\x73h' | sh", 'echo -e "npm pub\\x6cish" | sh', "printf 'npm pub\\154ish' | bash",
-           "printf 'vercel\\x20--prod' | sh", "git log --grep 'stash push'", "echo git stash push | sh",
+           "printf 'vercel\\x20--prod' | sh", "echo git stash push | sh",
            "git -C /r stash push && echo x"],
-          ["git stash push", "git merge-base a b", 'echo "a\\tb"', "printf '%s\\n' ok"])
+          # A quoted search pattern is data, even if it mentions a push.
+          ["git log --grep 'stash push'", "git stash push", "git merge-base a b", 'echo "a\\tb"', "printf '%s\\n' ok"])
 
 
 def test_review_9_line_continuations_and_marks_between_levels():
@@ -113,15 +114,17 @@ def test_review_9_line_continuations_and_marks_between_levels():
           ["git status \\\n  --short", "ls \\\n -la"])
 
 
-def test_tools_whose_only_job_is_outward():
-    check(["vercel", "vercel --prod", "npx vercel ls", "wrangler whoami", "bunx wrangler@3 dev", "netlify status",
+def test_deploy_tools_and_other_writes():
+    check(["vercel", "vercel --prod",
            "fly deploy", "flyctl deploy", "twine upload dist/*", "cargo publish", "gem push x.gem", "docker push img",
            "podman push img", "terraform -chdir=x apply", "tofu destroy", "pulumi up", "kubectl -n x apply -f k.yml",
            "helm upgrade x ./c", "alembic upgrade head", "eas submit", "supabase migration up", "gh workflow run ci",
            "gh secret set KEY", "gh repo delete a/b", "gh repo edit --visibility public", "gh issue comment 1 -b x",
            "gh api -X DELETE repos/a/b", "gh api --method PATCH repos/a/b", "gh api repos/a/b -f x=1",
            "gh api repos/a/b --raw-field x=1", "gh api repos/a/b --field x=1", "python manage.py migrate"],
-          ["terraform plan", "kubectl get pods", "helm list", "docker build -t web .", "gh workflow list", "gh run view 5"])
+          # Listing, checking identity or status and running a local dev server do not deploy.
+          ["npx vercel ls", "wrangler whoami", "bunx wrangler@3 dev", "netlify status",
+           "terraform plan", "kubectl get pods", "helm list", "docker build -t web .", "gh workflow list", "gh run view 5"])
 
 
 def test_local_forms_only_when_no_other_word():
@@ -175,6 +178,9 @@ def test_hook_refuses_a_20_kb_command_and_a_broken_check():
     payload["tool_input"]["command"] = "git status"
     assert run_hook("away_guard.py", payload, home=home)[0] == 0
     payload["tool_input"]["command"] = "git commit -m 'push later'"
+    # The quoted message describes a later push. The commit itself stays local.
+    assert run_hook("away_guard.py", payload, home=home)[0] == 0
+    payload["tool_input"]["command"] = "cat > notes.md <<'EOF'\ngit push\nEOF"
     rc, _, err = run_hook("away_guard.py", payload, home=home)
     assert rc == 2 and "git commit -F" in err, "the note says how to go on: %s" % err
 

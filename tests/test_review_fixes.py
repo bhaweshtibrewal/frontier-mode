@@ -30,10 +30,10 @@ AWAY_REFUSED = ["npm unpublish my-pkg@1.0.0", "docker-compose push", "docker-com
                 "gh api -X POST repos/a/b/merges -f base=main -f head=x", "gh api repos/a/b/merges -f base=main",
                 "gh api --method PUT repos/a/b/pulls/5/merge", "gh api repos/a/b/pulls -f title=x -f head=y",
                 "gh pr create --fill", "gh pr ready 5",
-                # allowed before 0.6.0 round 3: an outward word or tool name anywhere now refuses while away
-                "git --exec-path /tmp push", "gh api repos/a/b/pulls/5/merge", "gh api -X GET repos/a/b/pulls -f state=open",
-                "vercel logs"]
-AWAY_ALLOWED = ["gh api repos/a/b/pulls", "gh pr view 5", "gh pr list", "npm run db:studio", "docker-compose up -d", "docker-compose ps"]
+                "git --exec-path /tmp push"]
+# The merge status endpoint defaults to GET. Explicit GET fields are query parameters and logs are reads.
+AWAY_ALLOWED = ["gh api repos/a/b/pulls/5/merge", "gh api -X GET repos/a/b/pulls -f state=open",
+                "vercel logs", "gh api repos/a/b/pulls", "gh pr view 5", "gh pr list", "npm run db:studio", "docker-compose up -d", "docker-compose ps"]
 
 
 def test_away_guard_closes_review_bypasses():
@@ -58,9 +58,9 @@ def refused_and_allowed(refused, allowed):
 def test_away_guard_gh_api_short_flags_read_like_gh():
     refused_and_allowed(["gh api repos/a/b/merges -fbase=main -fhead=x", "gh api repos/a/b/merges -Fbase=main",
                          "gh api -X=POST repos/a/b/merges", "gh api -iXPOST repos/a/b/merges",
-                         "gh api -i -X=post repos/a/b/pulls/5/merge", "gh api -p x -XPOST repos/a/b/dispatches",
-                         "gh api -XGET repos/a/b/pulls -fstate=open"],  # a field refuses since round 3, also with GET
-                        ["gh api -i repos/a/b", "gh api -XGET repos/a/b/pulls"])
+                         "gh api -i -X=post repos/a/b/pulls/5/merge", "gh api -p x -XPOST repos/a/b/dispatches"],
+                        # Attached GET and field flags also describe a read.
+                        ["gh api -XGET repos/a/b/pulls -fstate=open", "gh api -i repos/a/b", "gh api -XGET repos/a/b/pulls"])
 
 
 def test_away_guard_gh_pr_subcommand_after_options_and_new():

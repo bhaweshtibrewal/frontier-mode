@@ -64,10 +64,13 @@ def test_away_guard_blocks_push_only_while_away():
     for safe in ("cat migrations/0001.sql", "git status", "ls -la"):
         rc, _, _ = run_hook("away_guard.py", bash(safe), home=home)
         assert rc == 0, safe
-    # Since 0.6.0 a word anywhere refuses while away: grep -r deploy and echo release notes were allowed before.
-    for risky in ("cd app && git push", "npm publish", "npx wrangler deploy", "grep -r deploy .", "echo release notes"):
+    # Since 0.6.0 a word anywhere refuses while away (echo release notes was allowed before). Since 0.6.1 a grep
+    # pattern is data: grep -r deploy . only reads.
+    for risky in ("cd app && git push", "npm publish", "npx wrangler deploy", "echo release notes"):
         rc, _, _ = run_hook("away_guard.py", bash(risky), home=home)
         assert rc == 2, risky
+    rc, _, _ = run_hook("away_guard.py", bash("grep -r deploy ."), home=home)
+    assert rc == 0, "a grep pattern only reads"
     run_hook("away_guard.py", prompt("I am back, what landed?"), home=home)
     rc, _, _ = run_hook("away_guard.py", bash("git push origin main"), home=home)
     assert rc == 0, "marker clears when the user is back"
@@ -176,21 +179,22 @@ alembic revision -m "upgrade the users table"
 cat deploy.sh
 eas build --message "update the app"
 echo "terraform apply"
-git commit -m "ready; git push comes later"
-git log --grep push
-grep -rn "git push" .
 node scripts/release-check.js
 npm run build # then git push
 python3 tests/test_deploy.py
 supabase migration up --local
-vercel --version
-vercel logs
 wrangler d1 migrations apply DB --local
-wrangler d1 migrations list DB
 git commit -m "$(cat <<'EOF'<NL>Make the deploy notes shorter<NL><NL>Release notes for npm users; the push hook is just clearer.<NL>EOF<NL>)"
 cat > plan.md <<'EOF'<NL># How we release<NL>1. Run the tests<NL>2. Ask before the deploy<NL>EOF""".split("\n")
 
-ALLOWED = """git merge-base main HEAD
+# Messages and search patterns are data. Version, log and migration listings only read.
+ALLOWED = """git commit -m "ready; git push comes later"
+git log --grep push
+grep -rn "git push" .
+vercel --version
+vercel logs
+wrangler d1 migrations list DB
+git merge-base main HEAD
 git -C /x status
 git stash push
 terraform plan

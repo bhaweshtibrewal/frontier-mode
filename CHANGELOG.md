@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.1
+
+Away guard only (still experimental and off unless `FM_AWAY_GUARD=on`). From an outside review of 0.6.0.
+
+- Catches a registry export from any docker build form (`docker build -o type=registry`, `buildx b`, global options,
+  every `-o` and `--output` spelling) and mail, mailx or sendmail run inside `sh -c` or `find -exec`.
+- Checks each command of a chain on its own: `terraform plan && git apply x.patch` passes, `terraform plan && kubectl
+  apply` is still refused. With a shell, xargs or eval word in the command a tool and its verb still count across the
+  chain.
+- Reads a quoted commit message and a grep pattern as data: `git commit -m "document push"` and `grep -n deploy file`
+  pass. Not when the text holds `$(` or a backtick or runs over a line end.
+- Lets the read commands of deploy tools through: `vercel ls`, `vercel --version`, `wrangler whoami`, `wrangler
+  deployments list`, `wrangler deploy --dry-run`, `netlify status`, `kubectl get deploy` plus `gh api -X GET` with
+  fields. Bare `vercel`, `vercel --prod`, `wrangler deploy`, `wrangler dev --remote` and `netlify deploy` are still
+  refused.
+- Replay on the same 3,288 real commands: 1,543 refused (46.9 percent), 0.6.0 refused 1,585 (48.2 percent). None of
+  the 42 commands it now allows was outward and nothing new is refused. Every push, `gh pr merge`, `npx wrangler
+  deploy` and `wrangler delete` in the replay is still refused. Most refusals that remain come from words in notes and
+  heredocs and from names built at run time after a pipe.
+
 ## 0.6.0
 
 Not yet re-tested against the benchmark tasks. Built from three outside reviews; each finding was checked against the
