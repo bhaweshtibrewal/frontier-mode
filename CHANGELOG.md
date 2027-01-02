@@ -5,6 +5,7 @@
 Not yet re-tested against the benchmark tasks. Built from three outside reviews; each finding was checked against the
 files first and only what held was changed.
 
+- The away guard catches more deployments, registry exports and mail commands. Custom patterns add to the rules unless `FM_AWAY_DENY_ONLY=on`. A state folder error no longer crashes the hook.
 - The method now checks the problem before building: restate the outcome, search the repo for the existing pattern and
   reproduce a bug before fixing it. A new section lists the habits: verify UI work in the real UI, re-run a helper's
   claimed test, check changed paths against the card, list assumptions with the cheapest disproof. Small edits skip the

@@ -21,6 +21,7 @@ Command refusals are off unless the user sets `FM_AWAY_GUARD=on`. Off, the away 
 command passes and the agent is told once per away session that outward actions (push, deploy, publish, release,
 merge, migrate, sends) wait for the user. The rules above hold either way. `FM_AWAY_DENY` and `FM_AWAY_DEADLINE` only
 count when the guard is on. Everything below describes the guard when it is on.
+A valid `FM_AWAY_DENY` pattern adds to the rules. Set `FM_AWAY_DENY_ONLY=on` to replace the word and git checks instead.
 
 The guard catches ACCIDENTAL outward actions (a push, deploy, publish, release, merge, migrate or gh write typed out of
 habit). It is not a sandbox: interpreters and scripts still run while away (`python3 x.py`, `node build.mjs`, a

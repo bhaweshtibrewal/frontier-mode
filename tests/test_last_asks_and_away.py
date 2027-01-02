@@ -80,7 +80,9 @@ def test_away_guard_custom_word_pattern_and_off():
     rc, _, _ = run_hook("away_guard.py", bash("terraform apply"), env, home)
     assert rc == 2
     rc, _, _ = run_hook("away_guard.py", bash("git push"), env, home)
-    assert rc == 0
+    assert rc == 2, "since round 9 a custom pattern adds to the built-in rules"
+    rc, _, _ = run_hook("away_guard.py", bash("git push"), dict(env, FM_AWAY_DENY_ONLY="on"), home)
+    assert rc == 0, "FM_AWAY_DENY_ONLY=on replaces the built-in word and git checks"
     rc, _, _ = run_hook("away_guard.py", bash("terraform apply"), dict(env, FM_AWAY_GUARD="0"), home)
     assert rc == 0
     rc, _, _ = run_hook("away_guard.py", None, raw="nope", home=home)

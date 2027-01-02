@@ -24,6 +24,7 @@ does not try to read the shell the way the shell does. It reads the whole comman
      gh with a pr, issue, workflow, run, repo, secret, variable, gist or label word that writes; gh api with a write
      method or a field (-f, -F, --field, --raw-field, --input); graphql with mutation; terraform or tofu with apply or
      destroy; pulumi up or destroy; kubectl, helm, twine, alembic, eas, supabase and hub with their writing words.
+     Also refused are railway up, registry exports from docker buildx build and mail, mailx or sendmail in command position.
   3. A git command whose subcommand is not one of git's own is refused, because a git alias can hide a push. It is
      read on the quote-free views; a view with each quoted span as one word only clears a hit whose git words all
      have their own subcommand there (git -c user.name="A B" commit is a commit, bash -c 'git p' is refused).
@@ -46,8 +47,8 @@ Environment:
   FM_AWAY_GUARD      on turns command refusals on (experimental); anything else leaves them off. FM_AWAY_DENY
                      and FM_AWAY_DEADLINE only count when it is on
   FM_AWAY_WORD       the away word (default "away")
-  FM_AWAY_DENY       a Python regular expression that replaces the built-in list of refused commands. A pattern
-                     that is not valid is not used: the built-in list stays on
+  FM_AWAY_DENY       a Python regular expression that adds to the built-in rules. Invalid patterns are ignored.
+  FM_AWAY_DENY_ONLY  on lets a valid pattern replace the built-in word and git checks. Rule 4 still applies.
   FM_STATE_DIR       folder for the marker (same default as the context guard)
   FM_AWAY_DEADLINE   seconds the check may take (default 2, at most 8, under the hook's 10 second timeout). Over it the
                      command is refused. Rule 4 also holds when FM_AWAY_DENY is set
@@ -82,7 +83,7 @@ PAIRS = [({"terraform", "tofu"}, {"apply", "destroy"}), ({"pulumi"}, {"up", "des
          ({"kubectl"}, {"apply", "create", "delete", "replace", "patch", "scale", "set", "edit", "rollout"}),
          ({"helm"}, {"install", "upgrade", "uninstall", "rollback"}), ({"twine"}, {"upload"}),
          ({"alembic"}, {"upgrade", "downgrade"}), ({"eas"}, {"submit", "update"}), ({"hub"}, {"pull-request"}),
-         ({"graphql"}, {"mutation"})]
+         ({"graphql"}, {"mutation"}), ({"railway"}, {"up"})]
 # gh group -> words that write. Refused when gh, the group and one of its words all stand in the command.
 GH_WRITES = {"pr": {"merge", "create", "new", "ready", "close", "reopen", "comment", "review", "edit"},
              "issue": {"create", "new", "comment", "close", "reopen", "edit", "delete", "transfer"},
@@ -549,6 +550,25 @@ def feeds_text(command):
     return _feeds(command, *_expanded(command))
 
 
+def _registry_export(chunks):
+    build = False
+    for i, chunk in enumerate(chunks):
+        if not i & 255:
+            _tick()
+        if chunk in COMMAND_BREAK:
+            build = False
+        elif os.path.basename(chunk) == "docker" and chunks[i+1:i+3] == ["buildx", "build"]:
+            build = True
+        elif build:
+            option, _, value = chunk.partition("=")
+            if option in ("--output", "-o"):
+                if chunk == option and i + 1 < len(chunks):
+                    value = chunks[i + 1]
+                if "type=registry" in value.split(","):
+                    return True
+    return False
+
+
 def _view_refused(view):
     _tick()
     chunks = CHUNK.findall(view)
@@ -564,6 +584,11 @@ def _view_refused(view):
     if words & OUTWARD_TOOLS:
         return True
     if any(words & tools and words & verbs for tools, verbs in PAIRS):
+        return True
+    if "docker" in words and _registry_export(chunks):
+        return True
+    mailers = {"mail", "mailx", "sendmail"}
+    if words & mailers and any(os.path.basename(c) in mailers for c in _command_words(view)):
         return True
     if "supabase" in words and words & {"migration", "migrations"} and words & {"up", "down"}:
         return True
@@ -614,7 +639,7 @@ def _state_dir():
     return os.path.join(base, "frontier-mode")
 
 
-STATE_DIR = _state_dir()
+STATE_DIR = None  # set under the fail-open boundary in __main__, so a bad FM_STATE_DIR or cwd never crashes the hook
 
 
 def safe_state_dir(create=False):
@@ -716,7 +741,8 @@ def on_bash(data):
             deny = re.compile(own, re.I) if own else None
         except re.error:
             deny = None
-        hit = (deny.search(command) is not None or feeds_text(command)) if deny else refused(command)
+        only = deny is not None and os.environ.get("FM_AWAY_DENY_ONLY", "").strip().lower() == "on"
+        hit = (deny is not None and deny.search(command) is not None) or (feeds_text(command) if only else refused(command))
     except TooMuch:
         sys.stderr.write("[frontier-mode away guard] Refused while the user is away: this command is too long, too "
                          "deeply nested or too tangled to check. Split it into smaller commands, or add it to the waiting list for "
@@ -750,6 +776,7 @@ def main():
 
 if __name__ == "__main__":
     try:
+        STATE_DIR = _state_dir()
         code = main()
     except Exception:
         code = 0  # the away marker was never read, so the user is not known to be away: never block

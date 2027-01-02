@@ -254,7 +254,7 @@ an error prints nothing and never blocks your session. The one exception is the 
 | `FM_BLOCK_AT` | `0` (off) | Context above which a helper launch needs a resume point written in the last `FM_MARKER_TTL_MIN` (30) minutes |
 | `FM_WRAP_PHRASE` | `wrap up everything` | Whole-message phrase for the wrap-up protocol |
 | `FM_AGAIN_WORD` | `again` | Whole-message word that reprints the last asks |
-| `FM_AWAY_WORD`, `FM_AWAY_DENY` | `away`, a built-in list of outward words, tools and gh writes | Away mode word and a pattern that replaces the list. A pattern that is not valid leaves the list on |
+| `FM_AWAY_WORD`, `FM_AWAY_DENY`, `FM_AWAY_DENY_ONLY` | `away`, no pattern, off | A valid pattern adds to the built-in rules. Set `FM_AWAY_DENY_ONLY=on` to replace the word and git checks instead |
 | `FM_HEAVY_PATTERNS` | common build, test, render and browser commands | What the heavy job gate treats as heavy |
 | `FM_MEM_RESERVE_GB`, `FM_BUILDER_GB`, `FM_DISK_FLOOR_GB`, `FM_BUILDER_DISK_GB`, `FM_CAP` | `4`, `2`, `10`, `3`, `3` | The capacity formula (`references/machine-capacity.md`) |
 | `FM_STALE_DAYS`, `FM_SPLIT_AT_CHARS` | `90`, `20000` | When crew check calls a file stale, and the size cap for context files |
