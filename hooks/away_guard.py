@@ -34,7 +34,8 @@ the way the shell does (every such reader differs from the shell somewhere). It 
      eval or source word stands in the command (echo stash push | xargs -n1 git is a push). Any other word refuses.
 False positives are accepted while away: a commit message that says "push" is refused, the note says how to go on.
 What it does not see: a command built at run time from a variable or from encoded text, an alias or function defined
-earlier, a script whose name says nothing, other web requests (curl) and tools it does not know. For those the rule in
+earlier, a script whose name says nothing, a builtin that runs a string it is given (x | trap '$0' EXIT, coproc),
+other web requests (curl) and tools it does not know. For those the rule in
 references/away-mode.md holds. Real protection is branch protection and tokens without write rights.
 
 Environment:
@@ -121,7 +122,7 @@ ESCAPE_RUNNERS = SHELLS | {"csh", "tcsh", "ash", "mksh", "yash", "busybox", "sou
 # a command, and node_modules is one word.
 RUNNER_TOKEN = re.compile(r"(?<![a-z0-9_])(?<![a-z0-9_]\.)[a-z0-9_]+")
 # Chunks after which a new command starts, and words after which the command has not started yet.
-COMMAND_BREAK = set(";&|(\n`")
+COMMAND_BREAK = set(";&|()\n`")
 COMMAND_LEAD = {"{", "!", "if", "then", "do", "else", "elif", "while", "until", "builtin"}
 ASSIGNMENT = re.compile(r"[a-z_][a-z0-9_]*\+?=")
 POSITIONAL = re.compile(r"\$[1-9][^$`]*")  # $1 or $1} (awk '{print $1}' once quotes are gone)
@@ -446,51 +447,18 @@ def _expanded(command):
     return views, [_spell_braces(v) for v in views if "{" in v]  # brace lists may refuse as too much
 
 
-def _raw_chunks(command):
-    """The outer level of the command split the way the shell splits it: blanks and ; & | ( ) < > ` and a newline
-    count only outside quotes, so grep -E '(a|b)' $F stays one command. A nested shell needs a shell word, which rule
-    4 refuses on its own."""
-    text = _plain(command.replace("\\\n", "")).lower()
-    chunks, word, quote, i, n = [], [], "", 0, len(text)
-    while i < n:
-        if not i & 255:
-            _tick()
-        c = text[i]
-        if c == "\\" and quote != "'" and i + 1 < n:
-            word.append(text[i:i + 2])
-            i += 2
-            continue
-        if quote:
-            word.append(c)
-            if c == quote[-1]:
-                quote = ""
-        elif c in "'\"":
-            quote = "$'" if c == "'" and word and word[-1] == "$" else c
-            word.append(c)
-        elif c in " \t" or c in SEPARATORS:
-            if word:
-                chunks.append("".join(word))
-                word = []
-            if c in SEPARATORS:
-                chunks.append(c)
-        else:
-            word.append(c)
-        i += 1
-    if word:
-        chunks.append("".join(word))
-    return chunks
-
-
-def _command_words(chunks):
-    """The chunks that stand where a command starts: the first chunk, the chunk after ; & | ( a newline or a backtick,
+def _command_words(view):
+    """The chunks of a view (quotes already gone) that stand where a command starts: the first chunk, the chunk after
+    ; & | ( ) a newline or a backtick,
     after { ! if then do else elif while until builtin or an assignment, and every chunk after a wrapper word (sudo,
     env, xargs ...) in the same command, with no option parsing. A redirect (2>&1 >f <f) does not start the command.
-    A backtick in command position is kept as a word too. Quotes and backslashes are taken out of each word."""
+    A backtick in command position is kept as a word too. No quote is tracked: a quoted ( or | also starts a
+    command here, which refuses more but never hides one."""
     words, start, wrapped, target = [], True, False, False
-    for i, raw in enumerate(chunks):
+    for i, raw in enumerate(CHUNK.findall(view)):
         if not i & 255:
             _tick()
-        c = re.sub(r"[\"'\\]", "", raw)
+        c = raw
         if target and raw in ("<", ">", "&"):
             continue
         if raw in COMMAND_BREAK:
@@ -522,9 +490,9 @@ def _built(word):
     return word.startswith("$") and not POSITIONAL.fullmatch(word)
 
 
-def _builds(command):
-    """True when a . command or a command name built at run time stands in command position."""
-    return any(w == "." or _built(w) for w in _command_words(_raw_chunks(command)))
+def _builds(views):
+    """True when a . command or a command name built at run time stands in command position in any view."""
+    return any(w == "." or _built(w) for v in views for w in _command_words(v))
 
 
 def _mark_text(command, views, builds):
@@ -559,7 +527,7 @@ def _feeds(command, views, spelled):
     when FM_AWAY_DENY replaces the word list."""
     if _escape_trick(command, views):
         return True
-    builds = _builds(command)
+    builds = _builds(views + spelled)
     text = _mark_text(command, views, builds)
     mark_views = views if text == command else _all_views(text)
     return any(FEED_MARK.search(v) for v in mark_views) and (builds or any(

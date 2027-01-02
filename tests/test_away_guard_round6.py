@@ -15,12 +15,17 @@ from test_away_guard_round4 import away, bash, check  # noqa: E402
 
 BUILT = ["x | $0", "x | ${0}", "x | $a$b", "$(echo hsab | rev)", "x | $(echo hsab | rev)", "x | sudo $0", "$0 < f",
          "cat x | $(cat name)", "cat x | `cat name`", 'cat x | "$(cat name)"', "x | sudo -u r $0", "x | 2>&1 $0",
-         "x | { $0; }", "x | {$0,}", "$0 <<'E'\nls\nE"]
+         "x | { $0; }", "x | {$0,}", "$0 <<'E'\nls\nE",
+         # a quote the shell never opens (heredoc body, comment) or a ) must not hide the command
+         "cat > f <<'E'\ndon't\nE\nx | $0", "true # don't\nx | $0", "x | case a in a) $0;; esac", "x | f(){ $0; }; f"]
+# Accepted cost: quotes are not tracked, so a quoted ( or | before a variable reads as a command start.
+ACCEPTED = ["grep -E '(a|b)' $F | head"]
 
 
 def test_built_command_name_with_a_feed_mark_refused():
     check(BUILT, ["cat f | awk '{print $1}'", "ls | xargs awk '{print $1}'", "cmd | tee > $LOG",
-                  "grep -E '(a|b)' $F | head", "x | $1"])
+                  "x | $1"])
+    check(ACCEPTED)
 
 
 def test_built_command_name_refused_with_a_custom_deny_pattern():
