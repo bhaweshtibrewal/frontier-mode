@@ -107,6 +107,12 @@ def test_review_8_brace_counts_escapes_and_local_position():
           ["git stash push", "git merge-base a b", 'echo "a\\tb"', "printf '%s\\n' ok"])
 
 
+def test_review_9_line_continuations_and_marks_between_levels():
+    check(["npm pub$\\\n{X}lish", "npm pub$\\\n(:)lish", "npm pub$X\\\nY'lish'", "git pu\\\nsh",
+           "bash -c \"npm pub\\$X\\\"\\\"lish\"", "npm pu\\\nb\\\nl\\\nish"],
+          ["git status \\\n  --short", "ls \\\n -la"])
+
+
 def test_tools_whose_only_job_is_outward():
     check(["vercel", "vercel --prod", "npx vercel ls", "wrangler whoami", "bunx wrangler@3 dev", "netlify status",
            "fly deploy", "flyctl deploy", "twine upload dist/*", "cargo publish", "gem push x.gem", "docker push img",

@@ -152,8 +152,8 @@ def _quote_pass(command):
                 out.append(c)
                 i += 1
         elif c == "\\":
-            out.append(CUT)
-            if i + 1 < n and command[i + 1] != "\n":
+            if i + 1 < n and command[i + 1] != "\n":  # a line continuation joins, it leaves no mark
+                out.append(CUT)
                 out.append(command[i + 1])
             i += 2
         elif quote == '"':
@@ -203,6 +203,7 @@ def readings(command):
     escapes decoded first. CUT marks where each quote or backslash stood until the views are made."""
     if len(command) > MAX_WORK or "\\`" in command:  # an escaped backtick re-pairs the others once backslashes go
         raise TooMuch()
+    command = command.replace("\\\n", "")  # the shell drops a line continuation before it reads anything else
     texts = []
     for start in (command, _decode_escapes(command)):
         text = _plain(start)
@@ -285,8 +286,15 @@ def _spell_braces(text):
 
 
 def _views(text):
-    """The three views of one reading: expansions kept, deleted and spaced out."""
-    return [v.replace(CUT, "") for v in (text, _strip_expansions(text, ""), _strip_expansions(text, " "))]
+    """The views of one reading: expansions kept, deleted and spaced out, each with the CUT marks still in place while
+    the expansions are found and with them taken out first (a mark from one quote level must not split the next)."""
+    views = []
+    for base in (text, text.replace(CUT, "")):
+        for v in (base, _strip_expansions(base, ""), _strip_expansions(base, " ")):
+            v = v.replace(CUT, "")
+            if v not in views:
+                views.append(v)
+    return views
 
 
 def _gh_api_writes(chunks):
