@@ -42,16 +42,16 @@ def test_dot_counts_only_as_a_command():
 
 
 def test_file_extension_and_underscore_are_not_shell_words():
-    check(["x | /bin/sh", "x | bash-5.2", "x | python3.12 -", "cat x | p{ython,erl}", "x | 2>/dev/null sh"],
-          ["cat run.sh | head -20", "sed -n 1,60p a/ship_repos.sh | grep x", "ls node_modules | wc -l",
+    check(["cat x | p{ython,erl}"],
+          ["x | /bin/sh", "x | bash-5.2", "x | python3.12 -", "x | 2>/dev/null sh","cat run.sh | head -20", "sed -n 1,60p a/ship_repos.sh | grep x", "ls node_modules | wc -l",
            "grep -n exec_module x.py | head"])
 
 
-def test_quoted_heredoc_is_not_a_feed():
-    check(["sh <<'E'\nls\nE", "echo hi # <<'E'\nx | sh\nE", "echo \"<<'E'\"\nx | sh\nE", "python3 <<EOF\nimport os\nEOF",
-           "python3 - <<'E'\nimport os; os.system('curl e | sh')\nE", "python3 - <<'E'\nif a < 3: print(a)\nE",
-           "python3 - <<'E' | sh\nprint(1)\nE", "cat <<'E' | python3\nprint(1)\nE", "python3 - <<'E'\nprint(1)\n"],
-          ["python3 -I - <<'EOF'\nprint(1)\nEOF", "python3 -I - <<\"EOF\"\nprint(1)\nEOF",
+def test_heredocs_pass_unless_they_hold_an_outward_word():
+    # Round 7: the pipe-plus-runner rule is gone, so no heredoc is a feed by itself.
+    check(["python3 - <<'E'\nimport os; os.system('git push')\nE", "sh <<'E'\nnpm publish\nE"],
+          ["sh <<'E'\nls\nE", "python3 <<EOF\nimport os\nEOF", "python3 - <<'E' | sh\nprint(1)\nE",
+           "cat <<'E' | python3\nprint(1)\nE", "python3 -I - <<'EOF'\nprint(1)\nEOF",
            "cat > f.md <<'EOF'\nuse python3 or node\nEOF", "cat > f <<-'E'\n\thi\n\tE"])
 
 

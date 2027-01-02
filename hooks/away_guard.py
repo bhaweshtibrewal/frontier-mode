@@ -8,8 +8,10 @@ the away word means the user is back: the marker is cleared.
 PreToolUse (Bash): while the marker is set, a command that holds an outward word anywhere is refused (exit 2), with a
 note to write the command into the user's waiting list instead. Outside away mode the hook does nothing.
 
-It is a seat belt against mistakes, not a wall against somebody who wants around it. It does not try to read the shell
-the way the shell does (every such reader differs from the shell somewhere). It reads the whole command text once:
+It is a tripwire for ACCIDENTAL outward actions, not a security boundary: interpreters and scripts still run while
+away (python3 x.py can do anything), so it never tries to stop somebody who wants around it. Measured on 3,288 real
+commands it refuses 48 percent, most of them false (an outward word in a path, note, pattern or commit message). It
+does not try to read the shell the way the shell does. It reads the whole command text once:
   1. Quotes, backslashes, $'...' escapes, invisible format characters, wide or styled letters and capitals are
      normalised. The text is read three ways: with every $NAME, ${...}, $(...) and backtick part kept, deleted or
      replaced by a space. Each quote level a nested shell would remove is read, and all of it again with every
@@ -20,21 +22,20 @@ the way the shell does (every such reader differs from the shell somewhere). It 
      gh with a pr, issue, workflow, run, repo, secret, variable, gist or label word that writes; gh api with a write
      method or a field (-f, -F, --field, --raw-field, --input); graphql with mutation; terraform or tofu with apply or
      destroy; pulumi up or destroy; kubectl, helm, twine, alembic, eas, supabase and hub with their writing words.
-  3. A git command whose subcommand is not one of git's own is refused, because a git alias can hide a push.
-  4. A pipe or redirect mark (| < <<< <( >() and a shell or evaluator word (sh, bash, eval, source, exec, shell,
-     python, node, perl, ruby, php, deno, bun, osascript and the like), each anywhere: no parsing of segments. A word
-     here is a run of letters, digits and _. A run right after "name." is a file extension: run.sh and node_modules hold
-     no shell word. A . command, or a command name built at run time ($0, ${0}, $BASH, $a$b, $(..), a backtick or a
-     brace list), counts the same when it stands in command position (first word; after ; & | ( or a newline; after
-     a keyword, assignment or redirect; anywhere after a wrapper word). $1 to $9 stay allowed. A here-document
-     mark with a quoted word (<<'EOF') is not a feed: its text is literal and read like the rest. Marks inside it
-     still count. With a shell, eval, source, exec, . or built word anywhere it counts again. Also refused: a %b or
-     \\0NNN escape, or a doubled backslash, next to a shell word, eval, source, $( or a backtick.
+  3. A git command whose subcommand is not one of git's own is refused, because a git alias can hide a push. It is
+     read with each quoted span as one word (git -c user.name="A B" commit is a commit).
+  4. A pipe or redirect mark (| < <<< <( >() anywhere, with a . command or a command name built at run time ($0,
+     ${0}, $BASH, $a$b, s$(..), /bin/$(..), a backtick or a brace list) in command position (first word; after ; & |
+     ( ) or a newline; after a keyword, assignment, redirect, >| or {fd}>; anywhere after a wrapper word). It is read
+     on the quote-free views and on a view where each quoted span is one word part (A="a b" $0). $1 to $9 and
+     assignments stay allowed. A plain shell or interpreter after a mark (x | sh, x | python3) is not refused since
+     0.6.0: it protected nothing while scripts may run, and it refused about half of all ordinary work. Also refused:
+     a %b or \\0NNN escape, or a doubled backslash, next to a shell word, eval, source, $( or a backtick.
   5. Two local forms do not count: "git stash push" and "git merge-base", and only when no shell, xargs, parallel,
      eval or source word stands in the command (echo stash push | xargs -n1 git is a push). Any other word refuses.
 False positives are accepted while away: a commit message that says "push" is refused, the note says how to go on.
-What it does not see: a command built at run time from a variable or from encoded text, an alias or function defined
-earlier, a script whose name says nothing, a builtin that runs a string it is given (x | trap '$0' EXIT, coproc),
+What it does not see: a command built at run time from a variable or from encoded text (x | sh runs it), an alias or
+function defined earlier, a script or project script (npm run x) whose name says nothing, a builtin that runs a string it is given (x | trap '$0' EXIT, coproc),
 other web requests (curl) and tools it does not know. For those the rule in
 references/away-mode.md holds. Real protection is branch protection and tokens without write rights.
 
@@ -104,8 +105,9 @@ GIT_OWN = set("status log diff add commit show branch checkout switch fetch pull
               "write-tree lfs".split())
 GIT_VALUE = {"-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"}  # -C is -c after lowercasing
 SEPARATORS = set(";&|()<>`\n")
-# Simple expansions, none nested: each pattern stops at its own closing mark, so the search stays linear.
-EXPANSION = re.compile(r"\$\{[^{}]*\}|\$\([^()]*\)|`[^`]*`|\$[a-z_][a-z0-9_]*|\$[0-9@*#?$!_-]")
+# Simple expansions: each pattern stops at its own closing mark, so the search stays linear. A $( ) may hold one level
+# of plain parentheses ($((1+2)), $(python3 -c 'print(1)')); deeper ones are reached by the repeated passes.
+EXPANSION = re.compile(r"\$\{[^{}]*\}|\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`|\$[a-z_][a-z0-9_]*|\$[0-9@*#?$!_-]")
 BRACE = re.compile(r"\{([^{}\s]*)\}")
 CHUNK = re.compile(r"[;&|()<>`\n]|[^\s;&|()<>`]+")
 WORD = re.compile(r"[a-z0-9]+")
@@ -113,22 +115,15 @@ LOCAL_FORMS = re.compile(r"(?<![a-z0-9])git[ \t]+(?:merge-base|stash[ \t]+push)(
 # Words that can hand text to git as a command (echo stash push | xargs -n1 git): the local forms do not count then.
 FEEDERS = SHELLS | {"xargs", "parallel", "eval", "source"}
 CUT = "\x01"  # stands where a quote or backslash was, so $NAME ends there as it does in the shell
-# Rule 4: a pipe or redirect mark and one of these words, each anywhere. No parsing: a reader of pipes differs from the shell.
+# Rule 4: a pipe or redirect mark (| < <<< <( >() anywhere, with a command name built at run time in command position.
 FEED_MARK = re.compile(r"[|<]|>\(")
-RUNNER = re.compile(r"(?:sh|bash|zsh|dash|ksh|fish|csh|tcsh|ash|mksh|yash|busybox|eval|source|exec|shell|python|pypy|node|"
-                    r"nodejs|perl|ruby|php|lua|deno|bun|osascript|tclsh|pwsh)[0-9]*")
 ESCAPE_RUNNERS = SHELLS | {"csh", "tcsh", "ash", "mksh", "yash", "busybox", "source", "eval"}
-# Rule 4 reads runner words as runs of a-z, 0-9 and _. A run right after "<letter>." is a file extension (run.sh), not
-# a command, and node_modules is one word.
-RUNNER_TOKEN = re.compile(r"(?<![a-z0-9_])(?<![a-z0-9_]\.)[a-z0-9_]+")
-# Chunks after which a new command starts, and words after which the command has not started yet.
+# Chunks after which a new command starts; words after which the command has not started yet.
 COMMAND_BREAK = set(";&|()\n`")
-COMMAND_LEAD = {"{", "!", "if", "then", "do", "else", "elif", "while", "until", "builtin"}
+COMMAND_LEAD = {"{", "!", "if", "then", "do", "else", "elif", "while", "until", "builtin", "--"}
+FD_NAME = re.compile(r"\{[a-z_][a-z0-9_]*\}")  # {fd}>file names a redirect, it does not start the command
 ASSIGNMENT = re.compile(r"[a-z_][a-z0-9_]*\+?=")
 POSITIONAL = re.compile(r"\$[1-9][^$`]*")  # $1 or $1} (awk '{print $1}' once quotes are gone)
-# A here-document whose word is quoted (<<'EOF', <<"EOF", <<\EOF): its text is literal and read like the rest.
-QUOTED_HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)[ \t]*(?:'([A-Za-z_][A-Za-z0-9_]*)'|\"([A-Za-z_][A-Za-z0-9_]*)\"|"
-                            r"\\([A-Za-z_][A-Za-z0-9_]*))")
 OCTAL_OR_B = re.compile(r"%[-+ #0-9.]*b|\\0[0-7]")  # printf %b and echo -e \0NNN
 DOUBLE_BACKSLASH = "\\\\"
 ESCAPES = {"a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
@@ -454,12 +449,14 @@ def _command_words(view):
     env, xargs ...) in the same command, with no option parsing. A redirect (2>&1 >f <f) does not start the command.
     A backtick in command position is kept as a word too. No quote is tracked: a quoted ( or | also starts a
     command here, which refuses more but never hides one."""
-    words, start, wrapped, target = [], True, False, False
+    words, start, wrapped, target, prev = [], True, False, False, ""
     for i, raw in enumerate(CHUNK.findall(view)):
         if not i & 255:
             _tick()
-        c = raw
+        c, prev_chunk, prev = raw, prev, raw
         if target and raw in ("<", ">", "&"):
+            continue
+        if raw == "|" and prev_chunk == ">":  # >| is a redirect, not a pipe
             continue
         if raw in COMMAND_BREAK:
             if raw == "`" and (start or wrapped) and not target:
@@ -474,7 +471,7 @@ def _command_words(view):
             continue
         if start or wrapped:
             words.append(c)
-        if start and (c in COMMAND_LEAD or ASSIGNMENT.match(c) or c.isdigit()):
+        if start and (c in COMMAND_LEAD or ASSIGNMENT.match(c) or c.isdigit() or FD_NAME.fullmatch(c)):
             continue
         if (start or wrapped) and os.path.basename(c) in WRAPPERS:
             wrapped = True
@@ -483,11 +480,16 @@ def _command_words(view):
 
 
 def _built(word):
-    """A command name built at run time: $0, ${0}, $BASH, $a$b, $(...) or a backtick, or a brace list ({$0,}, {.,})
-    that spells one. $1 to $9 stay allowed."""
-    if word.startswith("`") or any("," in m.group(1) or ".." in m.group(1) for m in BRACE.finditer(word)):
+    """A command name built at run time: $0, ${0}, $BASH, $a$b, a word with ${ or a backtick in it, a word that ends
+    in $ (the view splits s$(..) and /bin/$(..) at the parenthesis), or a brace list ({$0,}, {.,}) that spells one.
+    $1 to $9 and assignments (n=$(..)) stay allowed."""
+    if ASSIGNMENT.match(word):
+        return False
+    if "`" in word or any("," in m.group(1) or ".." in m.group(1) for m in BRACE.finditer(word)):
         return True
-    return word.startswith("$") and not POSITIONAL.fullmatch(word)
+    if POSITIONAL.fullmatch(word):
+        return False
+    return word.startswith("$") or word.endswith("$") or "${" in word
 
 
 def _builds(views):
@@ -495,43 +497,48 @@ def _builds(views):
     return any(w == "." or _built(w) for v in views for w in _command_words(v))
 
 
-def _mark_text(command, views, builds):
-    """The command with each quoted here-document mark taken out, so <<'EOF' is not read as a feed. Only when the
-    mark is alone on its line with no quote, backslash, # or backtick before it and its closing line is there. Never
-    when a shell, eval, source, exec, . or built command word stands anywhere (sh <<'EOF' stays a feed)."""
-    if "<<" not in command or builds:
-        return command
-    for v in views:
-        _tick()
-        if {m.group() for m in RUNNER_TOKEN.finditer(v)} & (ESCAPE_RUNNERS | {"exec"}):
-            return command
-    lines = command.split("\n")
-    for k, line in enumerate(lines):
-        _tick()
-        if "<<" not in line:
+def _quote_view(command):
+    """The command with each quoted span and each backslash pair made one word part, so a quoted blank does not split
+    a word: -c user.name="A B" reads as one value and A="a b" $0 keeps $0 in command position. Each span becomes q
+    (a quoted $0 or backtick is seen by the other views). None when a quote is left open (a heredoc body or a
+    comment with an apostrophe): the other views are read then."""
+    command = command.replace("\\\n", "")
+    out, i, n, steps = [], 0, len(command), 0
+    while i < n:
+        steps += 1
+        if not steps & 255:
+            _tick()
+        c = command[i]
+        if c == "\\":
+            out.append("q")
+            i += 2
             continue
-        m = QUOTED_HEREDOC.search(line)
-        if not m or line.count("<<") != 1 or any(ch in line[:m.start()] for ch in "'\"\\#`"):
-            return command
-        word = m.group(2) or m.group(3) or m.group(4)
-        if not any((rest.lstrip("\t") if m.group(1) else rest) == word for rest in lines[k + 1:]):
-            return command
-        lines[k] = line[:m.start()] + " " + line[m.end():]
-    return "\n".join(lines)
+        if c in "'\"" or command.startswith(("$'", '$"'), i):
+            start = i + 1 if c == "$" else i
+            close, j = command[start], start + 1
+            while j < n and command[j] != close:
+                j += 2 if command[j] == "\\" and (close == '"' or c == "$") else 1
+            if j >= n:
+                return None
+            out.append("q")
+            i = j + 1
+            continue
+        out.append(c)
+        i += 1
+    return _plain("".join(out)).lower()
 
 
 def _feeds(command, views, spelled):
-    """The escape rule, then rule 4: a mark (| < <<< <( >() in any view and, in any view with brace lists spelled out,
-    a shell or evaluator word, a . command or a command name built at run time ($0, ${0}, $BASH, $a$b, $(..) or a
-    backtick, in command position). A quoted here-document mark is not a feed (see _mark_text). Both rules also hold
-    when FM_AWAY_DENY replaces the word list."""
+    """The escape rule, then rule 4: a mark (| < <<< <( >() in any view and a . command or a command name built at
+    run time in command position in any view (also on the quoted-span view). Both also hold when FM_AWAY_DENY replaces
+    the word list. A shell or interpreter word after a pipe is not refused: python3 x.py may run anything while away,
+    so refusing x | sh protected nothing and refused most ordinary work."""
     if _escape_trick(command, views):
         return True
-    builds = _builds(views + spelled)
-    text = _mark_text(command, views, builds)
-    mark_views = views if text == command else _all_views(text)
-    return any(FEED_MARK.search(v) for v in mark_views) and (builds or any(
-        RUNNER.fullmatch(m.group()) for v in views + spelled for m in RUNNER_TOKEN.finditer(v)))
+    if not any(FEED_MARK.search(v) for v in views):
+        return False
+    quoted = _quote_view(command)
+    return _builds(views + spelled + ([quoted] if quoted is not None else []))
 
 
 def feeds_text(command):
@@ -561,14 +568,26 @@ def _view_refused(view):
             return True
         if "api" in words and (words & WRITE_METHODS or _gh_api_writes(chunks)):
             return True
-    return _git_unknown(chunks, names)
+    return False
+
+
+def _git_refused(command, views):
+    """Rule 3 on the quoted-span view (git -c user.name="A B" commit has commit as its subcommand). When a quote is
+    left open, on every view instead."""
+    quoted = _quote_view(command)
+    for v in ([quoted] if quoted is not None else views):
+        chunks = CHUNK.findall(v)
+        if _git_unknown(chunks, [os.path.basename(c) for c in chunks]):
+            return True
+    return False
 
 
 def refused(command):
     """True when the command holds an outward word, a git subcommand that is not git's own or trips rule 4. Raises
     TooMuch when the command is too long or too deep to check: the caller refuses then."""
     views, spelled = _expanded(command)
-    return _feeds(command, views, spelled) or any(_view_refused(v) for v in views + spelled)
+    return (_feeds(command, views, spelled) or any(_view_refused(v) for v in views + spelled)
+            or _git_refused(command, views + spelled))
 
 
 def _state_dir():

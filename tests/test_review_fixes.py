@@ -98,10 +98,9 @@ def test_away_guard_wrappers_quoting_and_aliases():
                          "git -c alias.p='!git push' p", "git config alias.p push", "alias p='git push'; p",
                          "gh alias set m 'pr merge'",
                          # allowed before round 3: an unknown git subcommand and a word anywhere now refuse while away
-                         "git -c alias.st=status st", "find . -name '*.py' -exec grep -l deploy {} \\;",
-                         # allowed before round 4: any text piped into a shell now refuses while away (tenth review)
-                         "echo hi | bash -s", 'git commit -m "note: a | sh b"'],
-                        ["git log | xargs echo", "bash -ce 'echo ok'", "env -S 'ls -la'",
+                         "git -c alias.st=status st", "find . -name '*.py' -exec grep -l deploy {} \\;"],
+                        # refused in rounds 4 to 6 (text piped into a shell); round 7 lets them pass again
+                        ["echo hi | bash -s", 'git commit -m "note: a | sh b"', "git log | xargs echo", "bash -ce 'echo ok'", "env -S 'ls -la'",
                          "watch -n 2 ls", "git config alias.st status", "alias ll='ls -l'",
                          "gh alias set co 'pr checkout'", "find . -name '*.py' -exec grep -l lint {} \\;",
                          "echo ${HOME}/x", "sudo -u me ls"])

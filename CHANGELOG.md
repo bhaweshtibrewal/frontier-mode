@@ -56,6 +56,17 @@ files first and only what held was changed.
   (`sh`, `bash`, `eval`, `source`, `.`, `exec`, `python`, `node`, `perl` and the like) both stand anywhere in it, brace
   lists spelled out, also with `FM_AWAY_DENY` set. New false positives while away: `| python3 -m json.tool`,
   `python3 tool.py < in`, `ls | grep sh`, `find . | wc -l`.
+- Loosened (away guard, rounds 6 and 7): replayed on 3,288 real commands, the round 5 guard refused 64 percent of
+  them and the 0.5.2 guard 14 percent. Of 60 sampled refusals 58 were false, and the pipe plus shell or interpreter
+  rule caught one live change in 781 refusals of its own, only by chance. It protected nothing: `python3 x.py` and
+  interpreter heredocs may run anything while away. So a plain `| sh`, `| python3` or heredoc script is no longer
+  refused. Still refused: every outward word, tool and gh write, a git subcommand that is not git's own, escapes next
+  to a shell word and a `.` or a command name built at run time (`x | $0`, `s$(..)`, `/bin/$(..)`, `{fd}>f $0`,
+  `>|f $0`, `A="a b" $0`) after a pipe or redirect. A quoted blank no longer splits a word (`git -c user.name="A B"
+  commit` is not an alias) and `$((1+2))` or `$(python3 -c 'print(1)')` are read instead of refused as too tangled.
+  Now 48 percent of the same commands are refused; a sample of 40 held 29 false and 11 true (pushes, `gh pr merge`,
+  `wrangler deploy` and `wrangler delete`). Most of the rest is the outward word found in a path, note, pattern or
+  commit message. The guard is a tripwire for accidental outward actions, not a security boundary.
 - Fixed: the pre-push hook let a push through when the hook itself failed, even with protected paths set. It refuses
   now whenever protected paths are set (or cannot be read); without them it still lets the push through and says so.
 - Fixed: a new branch skipped commits that any other remote (a fork) already had. It is checked against the remote being

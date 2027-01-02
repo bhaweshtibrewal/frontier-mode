@@ -6,7 +6,7 @@
 | `wrap_trigger.py` | UserPromptSubmit | Wrap-up protocol when the whole message is `FM_WRAP_PHRASE` | `FM_WRAP_TRIGGER=0` |
 | `pre_compact.py` | PreCompact | Keeps the resume pointers in the compaction summary | `FM_PRE_COMPACT=0` |
 | `last_asks.py` | Stop, UserPromptSubmit | Saves shell commands and closing questions handed over; `FM_AGAIN_WORD` reprints them; `Next (you): nothing` clears them | `FM_LAST_ASKS=0` |
-| `away_guard.py` | UserPromptSubmit, PreToolUse (Bash) | After `FM_AWAY_WORD`, refuses any command that holds an outward word, an outward tool, a gh write or a git subcommand that is not git's own, anywhere in its text, until the user is back. A seat belt, not a wall: false positives are accepted; see `references/away-mode.md` | `FM_AWAY_GUARD=0` |
+| `away_guard.py` | UserPromptSubmit, PreToolUse (Bash) | After `FM_AWAY_WORD`, refuses any command that holds an outward word, an outward tool, a gh write or a git subcommand that is not git's own, anywhere in its text, until the user is back. A tripwire for accidental outward actions, not a security boundary (interpreters and scripts still run); about half of ordinary commands are refused, most of them false; see `references/away-mode.md` | `FM_AWAY_GUARD=0` |
 | `heavy_job_gate.py` | PreToolUse (Bash, Agent, Task) | Prints the capacity line before heavy jobs (a single-file test run and a read-only helper are not heavy); warns only | `FM_HEAVY_GATE=0` |
 | `no_idle_stop.py` | Stop | Blocks an idle stop once; only words in your own Next (me) items count as running, and `BLOCKED:` must start a line | `FM_NO_IDLE=0` |
 | `after_compact.py` | SessionStart (compact) | Re-read state files | `FM_AFTER_COMPACT=0` |

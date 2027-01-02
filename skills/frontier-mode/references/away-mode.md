@@ -15,7 +15,15 @@ work an away run unless the user used the word. The away guard hook sets a marke
   mark anything verified live. The rule holds whatever the guard below lets through.
 - A refused action becomes a written command in the one waiting list, with one line on what it does.
 
-## The away guard: a seat belt, not a wall
+## The away guard: a tripwire, not a security boundary
+
+The guard catches ACCIDENTAL outward actions (a push, deploy, publish, release, merge, migrate or gh write typed out of
+habit). It is not a sandbox: interpreters and scripts still run while away (`python3 x.py`, `node build.mjs`, a
+heredoc script), and any of them can do anything the user's tokens allow. Measured on 3,288 real commands from
+sessions that were not away: it refuses 48 percent (the 0.5.2 guard refused 14 percent), and in a seeded sample of 40
+refusals 29 were false (local work with an outward word in a path, a note, a grep pattern or a commit message). The
+true ones were pushes, `gh pr merge`, `npx wrangler deploy` and `wrangler delete`. It missed one live change that
+uses no outward word (a project script, `npm run static:switch -- on`).
 
 While away, the away guard hook reads the whole shell command once. It first removes quotes, backslashes, `$'...'`
 escapes, invisible characters and capitals. It also reads the text with every backslash escape decoded, as printf and
@@ -28,17 +36,17 @@ escapes, invisible characters and capitals. It also reads the text with every ba
 - terraform or tofu apply, pulumi up, kubectl apply, helm upgrade, twine upload, alembic upgrade, eas submit and
   supabase migration up
 - a git subcommand that is not one of git's own, because a git alias can hide a push
-- a pipe or redirect mark (`|`, `<`, `<<<`, `<(`, `>(`) together with a shell or evaluator word (`sh`, `bash`, `eval`,
-  `source`, `.`, `exec`, `python`, `node`, `perl`, `ruby`, `php`, `deno`, `bun`, `osascript` and the like), each
-  anywhere, also when `FM_AWAY_DENY` replaces the word list. So `| python3 -m json.tool`, `python3 tool.py < in`,
-  `ls | grep sh` and `find . | wc -l` wait too; `ls | grep x` and `cmd 2>&1 | tail` do not
+- a pipe or redirect mark (`|`, `<`, `<<<`, `<(`, `>(`) together with a `.` command or a command name built at run
+  time in command position (`x | $0`, `${0}`, `$BASH`, `s$(..)`, a backtick, a brace list), also when `FM_AWAY_DENY`
+  replaces the word list. A plain shell or interpreter after a pipe (`| sh`, `| python3 -m json.tool`) is NOT refused
+  since 0.6.0: it protected nothing while `python3 x.py` may run, and it refused about half of all ordinary work
 
 Only two local forms do not count: `git stash push` and `git merge-base`, and only when nothing else outward stands in
 the command and no shell, `xargs`, `parallel`, `eval` or `source` could hand those words to git. False positives are accepted while away: `git commit -m "push later"`, `grep -r deploy .`,
 `cargo build --release`, `cat vercel.json` and a git alias such as `git lg` are refused too. To go on, write the text
 with the file tool and pass the file (`git commit -F file`), use the file tools to read or search, run the command an
-alias stands for or add the command to the waiting list. A command too long, too deeply nested or too tangled to check (a
-`$((...))`, an escaped backtick) is refused as well, and so is one that breaks the check.
+alias stands for or add the command to the waiting list. A command too long, too deeply nested or too tangled to check (three
+levels of parentheses inside `$( )`, an escaped backtick) is refused as well, and so is one that breaks the check.
 The check has its own deadline (`FM_AWAY_DEADLINE`, default 2 seconds, at most 8): a command it cannot finish in time
 is refused, because a hook that runs out of time would let the command run.
 
