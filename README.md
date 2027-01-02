@@ -5,13 +5,13 @@
   <img src="assets/header-light.png" alt="Frontier Mode: The working habits your coding agent is missing: plan, delegate, save and keep going. A free, open-source AI agent by Bhawesh Tibrewal." width="100%">
 </picture>
 
-# Frontier Mode: plan, delegate, save and keep going
+# Frontier Mode: your coding agent at full power
+
+One skill and ten hooks for a coding agent that runs plugin hooks (see Requirements). Each hook has an off switch.
 
 <h3>The working habits your coding agent is missing: plan, delegate, save and keep going.</h3>
 
-One skill and ten hooks for Claude Code. Each hook has an off switch.
-
-<a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badge-licence-dark.svg"><img src="assets/badge-licence-light.svg" alt="Licence: APACHE-2.0" height="30"></picture></a> <a href="CHANGELOG.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badge-version-dark.svg"><img src="assets/badge-version-light.svg" alt="Version: 0.5.2" height="30"></picture></a> <a href="https://www.npmjs.com/package/bhaweshtibrewal-crew"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badge-mcp-dark.svg"><img src="assets/badge-mcp-light.svg" alt="Mcp: ON NPM" height="30"></picture></a> <a href="https://bhaweshtibrewal.com/ai-agents/frontier-mode/"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badge-site-dark.svg"><img src="assets/badge-site-light.svg" alt="Website of the crew" height="30"></picture></a>
+<a href="LICENSE"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badge-licence-dark.svg"><img src="assets/badge-licence-light.svg" alt="Licence: APACHE-2.0" height="30"></picture></a> <a href="CHANGELOG.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badge-version-dark.svg"><img src="assets/badge-version-light.svg" alt="Version: 0.6.0" height="30"></picture></a> <a href="https://www.npmjs.com/package/bhaweshtibrewal-crew"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badge-mcp-dark.svg"><img src="assets/badge-mcp-light.svg" alt="Mcp: ON NPM" height="30"></picture></a> <a href="https://bhaweshtibrewal.com/ai-agents/frontier-mode/"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badge-site-dark.svg"><img src="assets/badge-site-light.svg" alt="Website of the crew" height="30"></picture></a>
 
 <h3><a href="#quick-install">Install</a> &nbsp;·&nbsp; <a href="https://github.com/bhaweshtibrewal/ai-agents">The whole AI crew</a></h3>
 
@@ -22,7 +22,7 @@ One skill and ten hooks for Claude Code. Each hook has an off switch.
 **Frontier Mode** is a free, open-source plugin that puts your AI coding agent in frontier mode: plan, delegate, save and keep going. One skill and ten small
 hooks make a single session work like a disciplined multi-agent team: right-sized work, short task cards for
 subagents, hard limits, state on disk and no turn that ends with a plan nobody started. It is for developers and
-teams who run long Claude Code sessions with helper agents.
+teams who run long coding agent sessions with helper agents.
 
 Frontier Mode is the operating mode any AI agent can run in: it plans, delegates, saves context and keeps going. It is
 part of [Bhawesh Tibrewal's AI Crew](https://github.com/bhaweshtibrewal/ai-agents), a crew of AI agents, each one the lead for its own job. See the whole AI crew on [the website](https://bhaweshtibrewal.com/ai-agents/).
@@ -109,14 +109,14 @@ hook has an off switch. The manual copy and the `AGENTS.md` route for other agen
 
 ## Use it over MCP
 
-Load Frontier Mode's operating guide into any MCP client (Claude Code, Claude Desktop, Cursor, Codex and more) with the
+Load Frontier Mode's operating guide into any MCP client with the
 free local server of the crew:
 
 ```
-claude mcp add frontier-mode -- npx -y bhaweshtibrewal-crew --only frontier-mode
+npx -y bhaweshtibrewal-crew --only frontier-mode
 ```
 
-The guide comes over MCP. The ten hooks come with the plugin, so in Claude Code add them with:
+The guide comes over MCP. The ten hooks come with the plugin, so in an agent that runs plugin hooks (see Requirements) add them with:
 
 ```
 /plugin marketplace add bhaweshtibrewal/frontier-mode
@@ -163,7 +163,7 @@ you copied it by hand.
 | `away_guard.py` | Every prompt and before shell commands | After you say the away word, turns away mode on and points the agent at the away rules. Refusals are experimental and off by default: with `FM_AWAY_GUARD=on` it refuses any shell command that holds an outward word anywhere (push, merge, publish, deploy, release, migrate), an outward tool (vercel, wrangler, netlify), a gh write, a `gh api` field or write method or a git subcommand that is not git's own (an alias can hide a push), until your next message. A tripwire for accidental outward actions, not a security boundary: interpreters and scripts still run while away. False positives are accepted: on 3,288 real commands it refuses 48 percent; 28 of a sampled 40 refusals were false (a commit message or note that says push, a folder named release). It does not see commands built from variables, other web requests (`curl`), project scripts (`npm run x`) or scripts whose name says nothing. Real protection is branch protection and tokens without write rights. Off, it refuses nothing and tells the agent once that outward actions wait for you. | refusals on only with `FM_AWAY_GUARD=on` |
 | `heavy_job_gate.py` | Before heavy shell commands and helper launches | Prints how many heavy jobs the machine can take now (`tools/capacity.py`). A single-file test run and a read-only helper are not heavy. Warns only. | `FM_HEAVY_GATE=0` |
 
-Set these variables in your shell or in the `env` block of your Claude Code `settings.json`. The plugin changes
+Set these variables in your shell or in the `env` block of your agent's `settings.json`. The plugin changes
 nothing else on your machine: no settings files, no git config and no files outside your project's task folders,
 its `.crew/` folder and the state folder. The `git-hooks/pre-push` template is opt-in: copy it into one repo's
 `.git/hooks/` yourself.
@@ -217,7 +217,7 @@ Next (you): nothing
 
 ## How it works: the hooks
 
-| Hook | Claude Code event |
+| Hook | Agent event |
 |---|---|
 | `context_guard.py` | UserPromptSubmit, PostToolUse |
 | `skill_router.py` | UserPromptSubmit |
@@ -288,7 +288,7 @@ The session just compacted. Re-read the task's state files and carry on from the
 <details>
 <summary><b>How it compares and what it does not do</b></summary>
 
-## Frontier Mode compared with an unmanaged Claude Code session
+## Frontier Mode compared with an unmanaged coding agent session
 
 Agent sessions fail in the same few ways. Frontier Mode fixes these with habits (the skill) and guard rails (the hooks).
 
@@ -313,29 +313,57 @@ Agent sessions fail in the same few ways. Frontier Mode fixes these with habits 
 </details>
 
 <details>
+<summary><b>Use it with any AI assistant or agent</b></summary>
+
+## Use it with
+
+Frontier Mode is one folder in the open Agent Skills format (`skills/frontier-mode/SKILL.md`), so any AI assistant or agent that loads that format can use it as a skill. This repo's CI checks the format with the Agent Skills validator.
+
+| Where you work | How to add it |
+| --- | --- |
+| A coding agent that loads skills | Copy `skills/frontier-mode/` into `.agents/skills/` in the project or `~/.agents/skills/` for every project, or into the skills folder your agent's docs name |
+| An assistant with a plugin marketplace | `/plugin marketplace add bhaweshtibrewal/ai-agents` then `/plugin install frontier-mode@bhaweshtibrewal` |
+| A chat assistant that takes skill uploads | Upload the folder, a `.zip` of it (ready on the [latest release](https://github.com/bhaweshtibrewal/frontier-mode/releases/latest)) or `SKILL.md` as a skill, with code execution on where it asks |
+| A chat assistant without skills | Add `SKILL.md` to a project and ask it to follow the file |
+| Any assistant that speaks MCP | Add `npx -y bhaweshtibrewal-crew --only frontier-mode` as an MCP server |
+| A local agent on a local model | Copy the folder into the agent's skills folder, the same way as a coding agent |
+| Any other agent | Point it at `AGENTS.md`, or paste `SKILL.md` into its instructions |
+
+One copy into the shared `.agents/skills/` folder serves every agent that reads it:
+
+```bash
+git clone https://github.com/bhaweshtibrewal/frontier-mode
+mkdir -p ~/.agents/skills && cp -R frontier-mode/skills/frontier-mode ~/.agents/skills/
+```
+
+Helper scripts run only where the agent can run code. Some hosted assistants give them no internet access.
+
+</details>
+
+<details>
 <summary><b>FAQ</b></summary>
 
 ## FAQ
 
 ### What is Frontier Mode?
 
-Frontier Mode is a free, open-source plugin for Claude Code published as part of Bhawesh Tibrewal's AI Crew. It
+Frontier Mode is a free, open-source agent plugin published as part of Bhawesh Tibrewal's AI Crew. It
 is one skill and ten hooks that give a session working habits: size every ask, brief subagents with short task
 cards, keep call and context limits, save state to disk, recover after a compaction and never end a turn idle.
 
-### How do I stop Claude Code ending a turn with a plan it never started?
+### How do I stop a coding agent ending a turn with a plan it never started?
 
 Install Frontier Mode and end turns with a Next block. When the `Next (me):` line lists unstarted work and there is no
 `BLOCKED:` line, the `no_idle_stop.py` hook blocks the stop once and tells the agent to start that work. A reply
 without that label is never blocked. The hook is turned off with `FM_NO_IDLE=0`.
 
-### How does Frontier Mode handle context compaction in Claude Code?
+### How does Frontier Mode handle context compaction?
 
 Two hooks cover it. `context_guard.py` reads the end of the transcript and, once per climb past `FM_WRAP_AT`
 tokens (default 140000), adds a reminder to save state and keep working. `after_compact.py` runs right after a
 compaction and adds a reminder to re-read `Memory.md`, `handoff.md` and `updates.md` before carrying on.
 
-### How many subagents should a Claude Code task use?
+### How many subagents should a coding agent task use?
 
 The fewest that fit the size of the ask. Frontier Mode sizes every ask first: S is handled inline, M gets one
 helper, L gets a plan and then helpers, R gets parallel readers. A helper checkpoints at about 40 calls and stops
@@ -353,10 +381,9 @@ No. The hooks use only the Python standard library and make no network calls. Th
 and no git config. It writes only to the project's task folders and to one small state folder, and every hook has
 an off switch.
 
-### Does it work with Codex, Cursor or other coding agents?
+### Does Frontier Mode work with my AI assistant?
 
-The repo ships `AGENTS.md`, which carries the same method without the hooks. Copy it to the root of a repo or merge
-its sections into an existing one. The hooks are for Claude Code.
+Yes. Frontier Mode is a skill in the open Agent Skills format, so any AI assistant or agent that loads `SKILL.md` folders can use it: coding agents, chat assistants that take skill uploads and local agents. One that does not load skills can follow `AGENTS.md`. Every route is under [Use it with](#use-it-with).
 
 ### Is Frontier Mode free?
 
@@ -367,16 +394,9 @@ Yes. It is licensed under Apache-2.0, so it can be used, changed and shared, in 
 <details>
 <summary><b>Every install route, use and tests</b></summary>
 
-## Use it with
-
-- **Claude Code:** install the plugin (below) for the skill and the hooks.
-- **Any agent that loads `SKILL.md` folders** (the open Agent Skills format): copy `skills/frontier-mode/` into its skills
-  folder. You get the method without the hooks.
-- **Any other agent:** copy `AGENTS.md` to the root of a repo, or merge its sections into the one you have.
-
 ## Install
 
-### Claude Code plugin marketplace
+### Plugin marketplace
 
 ```
 /plugin marketplace add bhaweshtibrewal/frontier-mode
@@ -400,7 +420,7 @@ git clone https://github.com/bhaweshtibrewal/frontier-mode
 3. Add the hooks to `~/.claude/settings.json`. Use `hooks/hooks.json` as the model and replace
    `${CLAUDE_PLUGIN_ROOT}` with `~/.claude/frontier-mode`. The skill runs its tools from the same place.
 
-### Other agents (Codex, Cursor and more)
+### Other agents
 
 Copy `AGENTS.md` to the root of your repo, or merge its sections into the one you have.
 It carries the same method without the hooks.
@@ -422,7 +442,7 @@ python3 tests/run_all.py
 ```
 
 The tests run each hook as a subprocess against synthetic input in a temp folder. They never read or
-write your real Claude Code files.
+write your real agent files.
 
 </details>
 
@@ -447,6 +467,21 @@ CITATION.cff          how to cite this repo
 ```
 
 </details>
+
+## Requirements
+
+Its ten hooks run in one coding agent today: Claude Code (plugin hooks). The skill text itself works in any AI assistant or agent.
+
+## Make this agent better
+
+Did it get something wrong? You can help from your browser. No terminal and no setup.
+
+- **Tell us what went wrong:** [open the form](https://github.com/bhaweshtibrewal/frontier-mode/issues/new?template=agent-got-it-wrong.yml&agent=Frontier%20Mode). It asks three things: what you asked, what came back and what you expected.
+- **Fix the words yourself:** [open this agent's text](https://github.com/bhaweshtibrewal/frontier-mode/edit/main/skills/frontier-mode/SKILL.md), change it and press the green button. GitHub makes
+  your own copy and the pull request.
+- **Suggest an agent we do not have:** [open the form](https://github.com/bhaweshtibrewal/ai-agents/issues/new?template=request-an-agent.yml).
+
+Every report gets an answer or a fix within 15 days. [How it works, in one page](https://github.com/bhaweshtibrewal/ai-agents/blob/main/CONTRIBUTING.md).
 
 ## About the maker
 

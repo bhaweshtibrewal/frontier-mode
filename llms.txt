@@ -5,7 +5,7 @@
 Frontier Mode is part of Bhawesh Tibrewal's AI Crew (https://github.com/bhaweshtibrewal/ai-agents).
 Made by Bhawesh Tibrewal. Source: https://github.com/bhaweshtibrewal/frontier-mode. Apache-2.0. See NOTICE.
 Made by Bhawesh Tibrewal (https://github.com/bhaweshtibrewal). Help: https://www.linkedin.com/in/bhaweshtibrewal
-Licence: Apache-2.0. Version: 0.6.0. It is a Claude Code plugin: one skill plus ten hooks and two tools in plain Python.
+Licence: Apache-2.0. Version: 0.6.0. It is an agent plugin: one skill plus ten hooks and two tools in plain Python.
 
 ## Docs
 
@@ -36,14 +36,14 @@ Licence: Apache-2.0. Version: 0.6.0. It is a Claude Code plugin: one skill plus 
 
 ## Hooks
 
-- [hooks.json](https://github.com/bhaweshtibrewal/frontier-mode/blob/main/hooks/hooks.json): which hook runs on which Claude Code event
+- [hooks.json](https://github.com/bhaweshtibrewal/frontier-mode/blob/main/hooks/hooks.json): which hook runs on which agent event
 - [hooks folder](https://github.com/bhaweshtibrewal/frontier-mode/tree/main/hooks): context guard, wrap trigger, pre and after compact, last asks, away guard, heavy job gate, skill router, no idle stop and the optional agent tag guard
 - [tests](https://github.com/bhaweshtibrewal/frontier-mode/tree/main/tests): plain Python tests for every hook and tool
 - [tools](https://github.com/bhaweshtibrewal/frontier-mode/tree/main/tools): crew_check.py (setup and crew check) and capacity.py
 
 ## Install
 
-- Claude Code: `/plugin marketplace add bhaweshtibrewal/frontier-mode` then `/plugin install frontier-mode@frontier-mode`
+- A plugin marketplace: `/plugin marketplace add bhaweshtibrewal/frontier-mode` then `/plugin install frontier-mode@frontier-mode`
 - Other agents: copy AGENTS.md to the root of the repo
 
 ## Optional

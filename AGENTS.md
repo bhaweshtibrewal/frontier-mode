@@ -5,8 +5,8 @@ Made by Bhawesh Tibrewal. Source: https://github.com/bhaweshtibrewal/frontier-mo
 Frontier Mode is a free, open-source plugin that puts your AI coding agent in frontier mode: plan, delegate, save and keep going.
 Source: https://github.com/bhaweshtibrewal/frontier-mode
 
-This file carries the Frontier Mode method for agents that read `AGENTS.md` (Codex, Cursor and others).
-Claude Code users get the same method as a skill plus hooks. See `README.md`.
+This file carries the Frontier Mode method for agents that read `AGENTS.md`.
+An agent that runs plugin hooks gets the same method as a skill plus hooks. See `README.md`.
 
 "Helper" below means a subagent, a background task or a second agent session, whatever your tool offers.
 If your tool has no helpers, apply the same rules to your own work in separate, bounded passes.

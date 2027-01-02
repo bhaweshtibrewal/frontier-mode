@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it using the metadata below."
 type: software
 title: "Frontier Mode"
-abstract: "Frontier Mode puts your AI coding agent in frontier mode: plan, delegate, save and keep going. One skill and ten standard-library hooks set up each project, save context in .crew/, size every ask, brief helper agents with short task cards, keep limits, save state on disk, survive compaction and never end a turn idle. For Claude Code. Apache-2.0."
+abstract: "Frontier Mode puts your AI coding agent in frontier mode: plan, delegate, save and keep going. One skill and ten standard-library hooks set up each project, save context in .crew/, size every ask, brief helper agents with short task cards, keep limits, save state on disk, survive compaction and never end a turn idle. Apache-2.0."
 authors:
   - given-names: "Bhawesh"
     family-names: "Tibrewal"
@@ -10,13 +10,12 @@ repository-code: "https://github.com/bhaweshtibrewal/frontier-mode"
 url: "https://github.com/bhaweshtibrewal/ai-agents"
 license: Apache-2.0
 version: "0.6.0"
-date-released: 2026-12-31
+date-released: 2027-01-02
 keywords:
   - "frontier mode for AI coding agents"
-  - "Claude Code plugin"
+  - "AI agent skill"
   - "subagent orchestration"
   - "task cards for subagents"
   - "context compaction survival"
-  - "Claude Code hooks"
   - "multi-agent workflow"
   - "AI coding agent workflow"
