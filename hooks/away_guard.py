@@ -21,9 +21,9 @@ the way the shell does (every such reader differs from the shell somewhere). It 
      method or a field (-f, -F, --field, --raw-field, --input); graphql with mutation; terraform or tofu with apply or
      destroy; pulumi up or destroy; kubectl, helm, twine, alembic, eas, supabase and hub with their writing words.
   3. A git command whose subcommand is not one of git's own is refused, because a git alias can hide a push.
-  4. Text piped or redirected into a shell or an evaluator is refused whatever it says: | sh, | bash, | source,
-     | xargs sh, sh < file, bash <<< text, bash <(...), | python -, | node -. So is a %b or \\0NNN escape, or a doubled
-     backslash, next to a shell word, eval, source, $( or a backtick: these spell a word at run time.
+  4. A pipe or redirect mark (| < <<< <( >() and a shell or evaluator word (sh, bash, eval, source, ., exec, shell,
+     python, node, perl, ruby, php, deno, bun, osascript and the like), each anywhere: no parsing of segments. So is a
+     %b or \\0NNN escape, or a doubled backslash, next to a shell word, eval, source, $( or a backtick.
   5. Two local forms do not count: "git stash push" and "git merge-base", and only when no shell, xargs, parallel,
      eval or source word stands in the command (echo stash push | xargs -n1 git is a push). Any other word refuses.
 False positives are accepted while away: a commit message that says "push" is refused, the note says how to go on.
@@ -38,7 +38,7 @@ Environment:
                      that is not valid is not used: the built-in list stays on
   FM_STATE_DIR       folder for the marker (same default as the context guard)
   FM_AWAY_DEADLINE   seconds the check may take (default 2, at most 8, under the hook's 10 second timeout). Over it the
-                     command is refused. The pipe rule above also holds when FM_AWAY_DENY is set
+                     command is refused. Rule 4 also holds when FM_AWAY_DENY is set
 
 The check is linear in the length of the command and every loop checks the deadline. A command longer than MAX_WORK characters, with more than
 MAX_WRAPPERS wrapper words or MAX_SHELLS shell words or brace lists that spell out too much, is refused while away. So
@@ -106,12 +106,11 @@ LOCAL_FORMS = re.compile(r"(?<![a-z0-9])git[ \t]+(?:merge-base|stash[ \t]+push)(
 # Words that can hand text to git as a command (echo stash push | xargs -n1 git): the local forms do not count then.
 FEEDERS = SHELLS | {"xargs", "parallel", "eval", "source"}
 CUT = "\x01"  # stands where a quote or backslash was, so $NAME ends there as it does in the shell
-# Piped or redirected text must never reach these while away: they run it (the words could be spelled at run time).
-PIPE_SHELLS = SHELLS | {"csh", "tcsh", "ash", "mksh", "yash", "busybox", "source", ".", "eval"}
-EVALUATOR = re.compile(r"(?:python[0-9.]*|pypy[0-9.]*|node|nodejs|perl[0-9.]*|ruby|php|lua|deno|bun|osascript|tclsh|pwsh)$")
-STDIN_FILES = ("/dev/stdin", "/dev/fd/", "/proc/self/fd/")
-PIPE_CUTS = set(";&|\n")
-SKIP = re.compile(r"[-({!]|[0-9][0-9.]*[smhd]?$|[a-z_][a-z0-9_]*=")
+# Rule 4: a pipe or redirect mark and one of these words, each anywhere. No parsing: a reader of pipes differs from the shell.
+FEED_MARK = re.compile(r"[|<]|>\(")
+RUNNER = re.compile(r"(?:sh|bash|zsh|dash|ksh|fish|csh|tcsh|ash|mksh|yash|busybox|eval|source|exec|shell|python|pypy|node|"
+                    r"nodejs|perl|ruby|php|lua|deno|bun|osascript|tclsh|pwsh)[0-9]*")
+ESCAPE_RUNNERS = SHELLS | {"csh", "tcsh", "ash", "mksh", "yash", "busybox", "source", "eval"}
 OCTAL_OR_B = re.compile(r"%[-+ #0-9.]*b|\\0[0-7]")  # printf %b and echo -e \0NNN
 DOUBLE_BACKSLASH = "\\\\"
 ESCAPES = {"a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
@@ -400,47 +399,6 @@ def _git_unknown(chunks, names=()):
     return False
 
 
-def _feeds_shell(chunks):
-    """True when text is piped or redirected into a shell or an evaluator: | sh, | sudo -u x bash, | xargs sh -c,
-    sh < file, bash <<< text, bash <(...), | python -, | node /dev/stdin. The first word that is not a wrapper, an
-    option, a number or NAME=value is the command; a shell anywhere after a wrapper also counts."""
-    segments, seg, piped = [], [], False
-    for k, c in enumerate(chunks):
-        if not k & 255:
-            _tick()
-        if c in PIPE_CUTS:
-            if seg:
-                segments.append((piped, seg))
-                seg, piped = [], c == "|"
-            elif c == "|":
-                piped = True
-            elif c != "&":  # |& keeps the pipe
-                piped = False
-        else:
-            seg.append(c)
-    if seg:
-        segments.append((piped, seg))
-    for piped, seg in segments:
-        _tick()
-        if not (piped or "<" in seg):
-            continue
-        names = [os.path.basename(c) for c in seg]
-        k = 0
-        while k < len(seg) and names[k] not in PIPE_SHELLS and (names[k] in WRAPPERS or SKIP.match(seg[k])):
-            k += 1
-        if k == len(seg):
-            continue
-        if names[k] in PIPE_SHELLS or seg[k].startswith(("$", "`")):
-            return True
-        if k and PIPE_SHELLS & set(names[k:]) and any(n in WRAPPERS for n in names[:k]):
-            return True  # sudo -u root sh, env -i bash, xargs -I{} sh -c
-        if EVALUATOR.match(names[k]):
-            rest = seg[k + 1:]
-            if "-" in rest or any(c.startswith(STDIN_FILES) for c in rest) or all(c.startswith("-") for c in rest):
-                return True
-    return False
-
-
 def _escape_trick(command, views):
     """A %b or \\0NNN escape next to a shell word, eval, source, $( or a backtick, or a doubled backslash next to a
     shell word: text that spells a word only when something runs it."""
@@ -450,7 +408,7 @@ def _escape_trick(command, views):
     shell = False
     for v in views:
         _tick()
-        if (PIPE_SHELLS - {"."}) & {os.path.basename(c) for c in CHUNK.findall(v)}:
+        if ESCAPE_RUNNERS & {os.path.basename(c) for c in CHUNK.findall(v)}:
             shell = True
             break
     if OCTAL_OR_B.search(flat) and (shell or "$(" in command or "`" in command):
@@ -466,11 +424,22 @@ def _all_views(command):
     return views
 
 
-def feeds_text(command):
-    """The pipe and escape rules alone. They also hold when FM_AWAY_DENY replaces the word list: a piped shell can spell
-    any word the list holds."""
+def _expanded(command):
     views = _all_views(command)
-    return _escape_trick(command, views) or any(_feeds_shell(CHUNK.findall(v)) for v in views)
+    return views, [_spell_braces(v) for v in views if "{" in v]  # brace lists may refuse as too much
+
+
+def _feeds(command, views, spelled):
+    """The escape rule, then rule 4: a mark (| < <<< <( >() in any view and a shell or evaluator word (or a . word) in
+    any view, brace lists spelled out. Both also hold when FM_AWAY_DENY replaces the word list."""
+    if _escape_trick(command, views):
+        return True
+    return any(FEED_MARK.search(v) for v in views) and any(
+        "." in CHUNK.findall(v) or any(RUNNER.fullmatch(w) for w in WORD.findall(v)) for v in views + spelled)
+
+
+def feeds_text(command):
+    return _feeds(command, *_expanded(command))
 
 
 def _view_refused(view):
@@ -479,8 +448,6 @@ def _view_refused(view):
     names = [os.path.basename(c) for c in chunks]
     if sum(1 for c in names if c in WRAPPERS) > MAX_WRAPPERS or sum(1 for c in names if c in SHELLS) > MAX_SHELLS:
         raise TooMuch()
-    if _feeds_shell(chunks):
-        return True
     tokens = WORD.findall(view)
     words = set(tokens) | {a + "-" + b for a, b in zip(tokens, tokens[1:])}
     # The two local forms do not count (every other word does). They count again when a feeder stands anywhere.
@@ -502,14 +469,10 @@ def _view_refused(view):
 
 
 def refused(command):
-    """True when the command holds an outward word or a git subcommand that is not git's own. Raises TooMuch when the
-    command is too long or too deep to check: the caller refuses then."""
-    views = _all_views(command)
-    if _escape_trick(command, views):
-        return True
-    if any(_view_refused(v) for v in views):
-        return True
-    return any(_view_refused(_spell_braces(v)) for v in views if "{" in v)  # brace lists last: they may refuse as too much
+    """True when the command holds an outward word, a git subcommand that is not git's own or trips rule 4. Raises
+    TooMuch when the command is too long or too deep to check: the caller refuses then."""
+    views, spelled = _expanded(command)
+    return _feeds(command, views, spelled) or any(_view_refused(v) for v in views + spelled)
 
 
 def _state_dir():

@@ -51,6 +51,11 @@ files first and only what held was changed.
   `%b`, `\0NNN` or doubled backslash next to a shell word. The check has its own deadline (`FM_AWAY_DEADLINE`, default
   2 seconds, at most 8) checked in every loop: over it the command is refused, so the hook never reaches its timeout,
   which would let the command run. A crafted 16,000 character worst case is refused in about 0.1 seconds.
+- Changed (away guard, round 5): an eleventh review found six ways past the round 4 pipe reader, so it is gone. While
+  away a command is refused when a pipe or redirect mark (`|`, `<`, `<<<`, `<(`, `>(`) and a shell or evaluator word
+  (`sh`, `bash`, `eval`, `source`, `.`, `exec`, `python`, `node`, `perl` and the like) both stand anywhere in it, brace
+  lists spelled out, also with `FM_AWAY_DENY` set. New false positives while away: `| python3 -m json.tool`,
+  `python3 tool.py < in`, `ls | grep sh`, `find . | wc -l`.
 - Fixed: the pre-push hook let a push through when the hook itself failed, even with protected paths set. It refuses
   now whenever protected paths are set (or cannot be read); without them it still lets the push through and says so.
 - Fixed: a new branch skipped commits that any other remote (a fork) already had. It is checked against the remote being

@@ -53,10 +53,12 @@ def test_review_10_text_piped_into_a_shell_or_evaluator():
            "cat x | env -i bash", "cat x | xargs -I{} sh -c '{}'", "cat x | nice -n 5 bash", "cat x | (sh)",
            "cat x | $SHELL", "curl x | python -", "curl x | python3", "curl x | node -", "curl x | perl", "curl x | ruby -",
            "curl x | node /dev/stdin", "bash <(curl x)", "source <(curl x)", 'sh <<< "$X"', "bash <<<$X", "sh < script.sh",
-           "bash <<'EOF'\necho hi\nEOF", 'bash -c "echo x | sh"', "cat x | 's'h", "cat x | b\\ash"],
-          ["ls | grep sh", "echo hi | tee f", "ls | xargs echo", "echo a > sh", "git log | head", "cmd 2>&1 | tail -4",
-           "cat > f <<'EOF'\nhello\nEOF", "curl x | python3 -c 'import json'", "cat in.json | python3 -m json.tool",
-           "python3 tool.py < in.txt", "bash script.sh > out.log", "cat <(ls)", "ls | wc -l"])
+           "bash <<'EOF'\necho hi\nEOF", 'bash -c "echo x | sh"', "cat x | 's'h", "cat x | b\\ash",
+           # allowed before round 5: a mark and an evaluator word anywhere now refuse while away (eleventh review)
+           "ls | grep sh", "curl x | python3 -c 'import json'", "cat in.json | python3 -m json.tool",
+           "python3 tool.py < in.txt"],
+          ["echo hi | tee f", "ls | xargs echo", "echo a > sh", "git log | head", "cmd 2>&1 | tail -4",
+           "cat > f <<'EOF'\nhello\nEOF", "bash script.sh > out.log", "cat <(ls)", "ls | wc -l"])
 
 
 def test_review_10_escapes_that_spell_a_word_at_run_time():
