@@ -13,7 +13,7 @@ and a single helper for a large cross-area change loses the thread.
 
 ### M: medium
 - A single deliverable inside a single area (for example a page, script, module or report).
-- **One helper**, or inline if you have the room.
+- **One builder**, or inline if you have the room, plus the one independent reviewer (`review.md`).
 - Two helpers only when their write paths do not overlap at all.
 - No plan step. The card is the plan.
 
@@ -32,7 +32,8 @@ and a single helper for a large cross-area change loses the thread.
 
 ## Rules that go with sizing
 
-1. **Fewest helpers that do the job.** Each piece gets exactly one helper. Never run the same piece twice.
+1. **Fewest helpers that do the job.** Each piece gets exactly one builder. Never run the same piece twice. Away mode
+   runs more pieces at once, never more helpers per piece; the capacity limit is a ceiling, not a target.
 2. **Check ownership.** Before launching, check that no running helper already owns that card.
 3. **Only the dispatcher launches.** A helper cannot start its own helpers.
 4. **Heavy jobs share one machine.** Browser automation, full test suites, builds and renders
@@ -45,11 +46,12 @@ and a single helper for a large cross-area change loses the thread.
 
 ## Quick test
 
-Ask yourself three questions:
+Ask these questions in this order. The first yes decides:
 
-- Will this take more than about 10 tool calls? If no, it is S.
-- Does it touch more than one area, or any of money, legal, security or migrations? If yes, it is L.
-- Is the main work reading rather than building? If yes, it is R.
+1. Does it touch money, legal wording, security-sensitive code or migrations? Then it is L, even a five-line change.
+2. Is the main work reading rather than building? Then it is R.
+3. Does it touch more than one area, or run longer than a day? Then it is L.
+4. Will it take about 10 tool calls or fewer? Then it is S.
 
 Everything else is M.
 

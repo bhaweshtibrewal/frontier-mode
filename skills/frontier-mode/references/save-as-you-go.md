@@ -7,7 +7,7 @@ Write it to disk the moment it changes.
 
 | Event | Where it goes | When |
 |---|---|---|
-| A new task starts | Its own folder with `README.md` and `updates.md` | First turn |
+| A new M or L task starts | Its own folder with `README.md` and `updates.md` (S work gets none) | First turn |
 | The user decides or instructs | A timed line in `updates.md` plus the state section of `Memory.md` | Same turn |
 | A standing rule from the user | Also the project's rules file or memory | Same turn |
 | You are corrected | `Rules.md` | Same turn |
@@ -51,4 +51,5 @@ Never trim wording to make room.
 - Copy anything worth keeping out of scratch or temp space in the same turn.
 - Never name a project file like a config file the client loads on its own, unless that is the intent.
 - The user's waiting steps live in one list, not repeated in every Next block.
-- Project-level context lives in `.crew/context/` (`context-management.md`).
+- One home per event: a big task's events in its folder, everything else in `.crew/context/` (`context-management.md`).
+  Never write the same event to both.

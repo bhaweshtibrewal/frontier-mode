@@ -9,7 +9,7 @@ No scrolling through old chats.
 
 | File | Contains | Keep out |
 |---|---|---|
-| `CLAUDE.md` | A map from question to file, plus the handful of local pitfalls. | Bulk content. Once it grows beyond a page or so, move material into the other eight. |
+| `CLAUDE.md` | A map from question to file, plus the handful of local pitfalls. It loads on its own when someone works in the folder, which is the intent. | Bulk content. Once it grows beyond a page or so, move material into the other eight. |
 | `PRD.md` | The problem, the audience, the success measure and each non-goal with the reason behind it. | Feature lists. An unexplained non-goal tends to get reversed later. |
 | `Architecture.md` | Layout of folders, interfaces between components, storage and release path. | Anything the source code already makes obvious. |
 | `Rules.md` | Hard constraints, most of them added after a mistake. | Taste. Every entry should prevent a real, likely error. |
@@ -30,7 +30,8 @@ Templates for all nine: `templates/`.
 ## Which folders qualify
 
 Folders with a deliverable of their own that will be opened again: an app, a script collection,
-a campaign, a repeating report.
+a campaign, a repeating report. S work gets no folder; an M task that ends in one session keeps only its
+`README.md` and `updates.md`.
 
 Skip throwaway output and scratch space. Should it return, give it the full set then.
 

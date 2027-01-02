@@ -10,14 +10,15 @@ Use `templates/task-card.md`. Every card states:
 | Field | What to write |
 |---|---|
 | Tag | `[task:<id>]` at the start of the launch description. One id per deliverable chain. |
-| Goal | One or two sentences on the outcome, not the steps. |
+| Goal | One or two sentences on the outcome, not the steps, with the user's own acceptance words. |
+| Existing pattern | The helper, module or sibling feature to reuse, found by searching the repo first. |
 | Context | Paths to read first. Never paste file contents. |
 | Read only | Files and folders it may read. |
 | Write only | Files and folders it may change, plus the branch or worktree to use. |
 | Done when | Checks that prove it is finished: a test passes, a page renders, a command exits 0. |
 | Tests | Only the tests for what it touched. Never the full suite per step. |
 | Limits | About 40 tool calls, then save progress and hand back. |
-| Failed approaches | What was already tried and did not work. |
+| Failed approaches | What was already tried, why it failed and under which conditions. |
 | Hand-back | The handoff block. |
 
 ## Rules

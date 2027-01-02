@@ -9,7 +9,7 @@
       "name": "frontier-mode",
       "source": "./",
       "description": "Use when a Claude Code session runs work through helper agents (subagents) or lasts longer than one sitting: before you launch or brief a subagent, when work spans several helpers or sessions, when context is getting large, right after a compaction, when a project has no .crew/ setup yet or when the user says crew check, reconfigure, away, the wrap phrase or frontier-mode. Sizes the ask, briefs helpers with short task cards, keeps call and context limits, saves state to .crew/context and resumes from it, wraps up at a threshold and ends turns with a Next block. Pushes, deploys, spending, legal wording and messages to people wait for the user. Not for quick answers or small edits.",
-      "version": "0.5.2",
+      "version": "0.6.0",
       "license": "Apache-2.0"
     }
   ]

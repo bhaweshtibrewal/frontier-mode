@@ -9,7 +9,7 @@ builders = min(free cores,
                cap)
 ```
 
-`python3 -I tools/capacity.py` prints the number and what binds it. Defaults, all changeable:
+`python3 -I TOOLS/capacity.py` (the plugin's `tools/` folder, two levels above the skill's folder) prints the number and what binds it. Defaults, all changeable:
 `FM_MEM_RESERVE_GB` 4, `FM_BUILDER_GB` 2, `FM_DISK_FLOOR_GB` 10, `FM_BUILDER_DISK_GB` 3, `FM_CAP` 3.
 Disk usually binds first. 0 or a DISK ALERT means launch nothing heavy and say so in one line.
 The heavy job gate hook prints this line before heavy commands (warn only).

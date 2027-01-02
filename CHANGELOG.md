@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.6.0
+
+Not yet re-tested against the benchmark tasks. Built from three outside reviews; each finding was checked against the
+files first and only what held was changed.
+
+- The method now checks the problem before building: restate the outcome, search the repo for the existing pattern and
+  reproduce a bug before fixing it. A new section lists the habits: verify UI work in the real UI, re-run a helper's
+  claimed test, check changed paths against the card, list assumptions with the cheapest disproof. Small edits skip the
+  paperwork but never the verify step.
+- The dispatcher owns the combined result: it re-runs the helper's check, compares the changed paths and runs one end
+  to end check before saying done. The handoff's Verified line gives command, exit code and counts.
+- "Ship fast" is now "preview early, done means in full": a first version is shown as a preview and never called done
+  at 80 percent. Work is pushed only after its review.
+- A failing required check stays open after the one fix round. After two failed approaches the cause is found before
+  another card. A failed approach is retried only when its conditions changed.
+- Sizing checks money, legal, security and migrations first. M is one builder plus the one reviewer. Away mode runs
+  more pieces at once, never more helpers per piece. Context limits scale with the window (60 and 80 percent, at most
+  250k and 400k).
+- One home per event: a big task's events in its folder, everything else in `.crew/context/`. S work gets no task
+  folder. A task folder's `CLAUDE.md` map is meant to load there.
+- SKILL.md is 241 lines (was 363). The crew sections moved word for word to `references/crew.md` and the hooks table to
+  `references/hooks.md`. Tool paths name the plugin's own `tools/` folder, never the user's project.
+- Fixed: while you were away, the away guard let through `npm unpublish`, `docker-compose push`, `npm run db:push`,
+  `vercel ./app`, `gh pr create`, `gh pr ready` and `gh api` calls that merge, open a pull request, release or start a
+  workflow. `git --exec-path /tmp push` was checked and does not push.
+- Fixed: the no idle stop counted "running" under Next (you) or in "the running server", and a quoted `BLOCKED:`. It
+  also read helper records from the transcript.
+- Fixed: `again` saved any unmarked code block as a command and any line with a question mark as a question. Only shell
+  fences and closing questions count now, and `Next (you): nothing` clears the saved asks.
+- Fixed: the context guard took only a resume file in the session folder and counted an empty template. A written
+  `handoff.md` in a task folder up to two levels down counts now; a template does not.
+- Fixed: `crew_check.py init` never created `.crew/frontier-mode.md` and `check` never said it was missing. `merge`
+  printed a value under a secret key (`password=...`); such keys are refused and secrets are hidden in the diff. `log`
+  missed `api_key: ...`, could lose a line when two helpers logged at once (it locks and replaces the file now) and the
+  size cap counted bytes, not characters. `merge` sets `updated:` to today.
+- Fixed: the heavy job gate called a single-file test run heavy and checked capacity for read-only helpers. It finds
+  `tools/capacity.py` in a manual copy too; the manual install keeps `hooks/` and `tools/` side by side.
+- Fixed: the skill router gave `class` and `classes`, `status` and `statuses` or `file` and `files` different stems.
+- Fixed: the test runner passed with zero tests or with asserts switched off.
+
 ## 0.5.2
 
 - Fixed: while you were away, the away guard let through `twine upload`, `alembic upgrade` and `downgrade`, `wrangler d1 migrations apply`, `wrangler rollback`, `supabase migration up`, `eas submit`, `eas update`, `vercel promote` and `vercel rollback`. They are refused now. With `--local` a migration still runs. It also looks behind `python -m`, `uv run` and `poetry run`.

@@ -15,9 +15,11 @@ Too many reviewers on ordinary work costs time and tokens and rarely finds more.
    - legal review when it changes legal or policy words
    - accessibility review when it changes interactive UI
    - one browser QA run when it changes what a user sees
-4. **One fix round.** Approve it, or return it a single time with notes. No audit of an audit.
-5. **Ship.** Ordinary work can ship before the review lands. The review then runs in the background, and its
-   findings become the one fix round. Keep testing in the background too.
+4. **One fix round.** Approve it, or return it a single time with notes. No audit of an audit. A required check that
+   still fails after the round stays open: it is reported as failing, never accepted. The rest goes to a fresh,
+   smaller card with the failed approach recorded.
+5. **Preview, then ship.** Ordinary work can be shown as a local preview before the review lands, labelled as a
+   preview. It is pushed or delivered only after the review and its fix round.
 
 ## The full path (never lean)
 
@@ -51,12 +53,15 @@ first reviewer's findings, and never review the review.
   conflicts with known facts, basic maths or what the project's data shows. Say why.
 - When the user gives a list, do the whole list. Say which items could not be done and why.
 - Deliver exactly what was asked. Do not add unrequested proof runs or extra reviews.
+- A helper's handoff is a claim. Re-run its check before you report it, and compare the changed paths with its card.
+- For a defect, the regression test fails on the old code and passes on the fix. Evidence belongs to the revision it
+  was taken on: a later relevant change means running the check again.
 
 ## Pushing
 
 Push only when the user asked for it in this task or the project's own written rules allow it.
-An unreviewed security, money, migration or legal commit never rides along with reviewed ones. Ordinary work may be
-pushed before its review, which then runs in the background. Every pushed commit passed the builder's own checks.
+An unreviewed commit never rides along with reviewed ones. Every pushed commit passed the builder's own checks and its
+review. A Critical finding blocks the push.
 
 ## Definition of done
 

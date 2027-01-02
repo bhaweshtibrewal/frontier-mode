@@ -5,7 +5,7 @@
 Frontier Mode is part of Bhawesh Tibrewal's AI Crew (https://github.com/bhaweshtibrewal/ai-agents).
 Made by Bhawesh Tibrewal. Source: https://github.com/bhaweshtibrewal/frontier-mode. Apache-2.0. See NOTICE.
 Made by Bhawesh Tibrewal (https://github.com/bhaweshtibrewal). Help: https://www.linkedin.com/in/bhaweshtibrewal
-Licence: Apache-2.0. Version: 0.5.2. It is a Claude Code plugin: one skill plus ten hooks and two tools in plain Python.
+Licence: Apache-2.0. Version: 0.6.0. It is a Claude Code plugin: one skill plus ten hooks and two tools in plain Python.
 
 ## Docs
 
@@ -28,6 +28,8 @@ Licence: Apache-2.0. Version: 0.5.2. It is a Claude Code plugin: one skill plus 
 - [machine-capacity.md](https://github.com/bhaweshtibrewal/frontier-mode/blob/main/skills/frontier-mode/references/machine-capacity.md): the heavy-job capacity formula and scratch cleanup
 - [user-steps.md](https://github.com/bhaweshtibrewal/frontier-mode/blob/main/skills/frontier-mode/references/user-steps.md): handing over commands, secrets and the again reprint
 - [tools-inventory.md](https://github.com/bhaweshtibrewal/frontier-mode/blob/main/skills/frontier-mode/references/tools-inventory.md): choosing and pruning skills and tool servers
+- [hooks.md](https://github.com/bhaweshtibrewal/frontier-mode/blob/main/skills/frontier-mode/references/hooks.md): what each hook does and how to turn it off
+- [crew.md](https://github.com/bhaweshtibrewal/frontier-mode/blob/main/skills/frontier-mode/references/crew.md): optional: bringing in another crew member and suggesting improvements
 - [publishing.md](https://github.com/bhaweshtibrewal/frontier-mode/blob/main/skills/frontier-mode/references/publishing.md): originality and the pre-public gate
 - [visual-work.md](https://github.com/bhaweshtibrewal/frontier-mode/blob/main/skills/frontier-mode/references/visual-work.md): one spec, the show gate and real options
 - [templates](https://github.com/bhaweshtibrewal/frontier-mode/tree/main/skills/frontier-mode/references/templates): task card, handoff block and the nine-file set

@@ -22,9 +22,9 @@ Any member, including Frontier Mode, configures itself on first use. Setup never
    word accepts. "skip" is always allowed. If the user wants the task now, use the defaults, do the task, then offer
    setup.
 4. Show the diff of what you will write. Write only after the user agrees. Merge with what is there; never overwrite
-   a line someone edited by hand (`tools/crew_check.py merge` does this). Keep the keys together at the top of each
+   a line someone edited by hand (`crew_check.py merge` in the plugin's `tools/` folder does this and sets `updated:`). Keep the keys together at the top of each
    file, one `key: value` per line, and set `updated: YYYY-MM-DD` to today's date every time you save answers (also
-   when you change one key). `tools/crew_check.py check` judges staleness from that date.
+   when you change one key). `crew_check.py check` judges staleness from that date.
 5. Confirm in one line what is set and how to change it: "edit .crew/profile.md or say 'reconfigure'".
 
 ## Every later run

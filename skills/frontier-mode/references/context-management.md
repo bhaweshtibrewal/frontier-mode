@@ -19,7 +19,8 @@ tidy and resumes from it. The rule underneath everything: the files on disk are 
     updates.md          one dated line per event, newest first
 ```
 
-Create it with `python3 -I tools/crew_check.py init --root . --write` (a dry run without `--write`). It never
+Create it with `python3 -I TOOLS/crew_check.py init --root . --write` (a dry run without `--write`). `TOOLS` is the plugin's `tools/` folder, two levels above the skill's folder, or
+`tools/` in a clone. It never
 overwrites a file that exists.
 
 ## Save the moment it happens
@@ -35,9 +36,12 @@ overwrites a file that exists.
 Take every time from the system clock (`date`, or `crew_check.py log`, which stamps it), never from an estimate.
 Copy anything worth keeping out of scratch or temp space in the same turn. Never name a project file like a config
 file the client loads on its own (for example a second `CLAUDE.md` deep in a notes folder) unless that is the intent.
+A task folder's `CLAUDE.md` map (`folder-standard.md`) is such an intent: it is meant to load when someone works in
+that folder, so it stays a short map and says which rules it adds to the root file.
 
-Task folders (`references/folder-standard.md`) still hold the full record of a big task. `.crew/context/` is the
-project-level index that points into them, so a new session finds its way in one read.
+One home per event, never two. An event of a big task goes to that task's folder (`references/folder-standard.md`);
+everything else goes to `.crew/context/`, whose `index.md` points into the task folders instead of copying them, so a
+new session finds its way in one read.
 
 ## Keep it small
 
@@ -68,7 +72,7 @@ Project setup and saved context live in .crew/. Read .crew/profile.md and .crew/
 ## "crew check"
 
 When the user says "crew check" (or at the start of a session in a project with `.crew/`), run
-`python3 -I tools/crew_check.py check --root .` and report in a few lines:
+`python3 -I TOOLS/crew_check.py check --root .` and report in a few lines:
 
 - which members are set up, and which files are stale (older than `FM_STALE_DAYS`, default 90 days, by the
   `updated:` key or the file date)

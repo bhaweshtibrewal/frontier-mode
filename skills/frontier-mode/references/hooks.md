@@ -1,0 +1,19 @@
+# Hooks and tools in this plugin
+
+| Hook | Event | What it does | Turn off |
+|---|---|---|---|
+| `context_guard.py` | UserPromptSubmit, PostToolUse, PreToolUse (Agent, Task) | Wrap-up reminder at `FM_WRAP_AT`; refuses a fork above `FM_FORK_MAX` and, when `FM_BLOCK_AT` is set, a launch without a fresh resume point | `FM_CONTEXT_GUARD=0` (launch refusals only: `FM_CONTEXT_BLOCK=0`) |
+| `wrap_trigger.py` | UserPromptSubmit | Wrap-up protocol when the whole message is `FM_WRAP_PHRASE` | `FM_WRAP_TRIGGER=0` |
+| `pre_compact.py` | PreCompact | Keeps the resume pointers in the compaction summary | `FM_PRE_COMPACT=0` |
+| `last_asks.py` | Stop, UserPromptSubmit | Saves shell commands and closing questions handed over; `FM_AGAIN_WORD` reprints them; `Next (you): nothing` clears them | `FM_LAST_ASKS=0` |
+| `away_guard.py` | UserPromptSubmit, PreToolUse (Bash) | After `FM_AWAY_WORD`, refuses common push, merge, publish, deploy, apply and migrate commands, opening a pull request and `gh api` calls that merge or release, until the user is back. It does not see aliases, other web requests or scripts with other names | `FM_AWAY_GUARD=0` |
+| `heavy_job_gate.py` | PreToolUse (Bash, Agent, Task) | Prints the capacity line before heavy jobs (a single-file test run and a read-only helper are not heavy); warns only | `FM_HEAVY_GATE=0` |
+| `no_idle_stop.py` | Stop | Blocks an idle stop once; only words in your own Next (me) items count as running, and `BLOCKED:` must start a line | `FM_NO_IDLE=0` |
+| `after_compact.py` | SessionStart (compact) | Re-read state files | `FM_AFTER_COMPACT=0` |
+| `skill_router.py` | UserPromptSubmit | Names the top two matching skills | `FM_SKILL_ROUTER=0` |
+| `agent_tag_guard.py` | PreToolUse (Agent, Task) | Refuses untagged helper launches | off unless `FM_TAG_GUARD=1` |
+
+All hooks use the Python standard library only and fail open: an error never blocks a session.
+Tools (in the plugin's `tools/` folder, two levels above this skill's folder): `crew_check.py` (setup, crew check,
+merge, log), `capacity.py` (heavy-job capacity). Opt-in per
+repo: `git-hooks/pre-push` (quota check, protected-paths lock, notes-only block). Detail: `references/landing.md`.

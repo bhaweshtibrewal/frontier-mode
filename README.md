@@ -64,7 +64,7 @@ Before a compaction it tells the summary what to carry over, so the next turn st
 | Short task cards | Under about 6,000 characters. Paths, not pastes. One tag per deliverable chain. |
 | Limits and checkpoints | About 40 calls then hand back. Hard stop at 75 calls or any compaction. |
 | Hand-back means done | Read the handoff. Never message a finished helper. Fresh helper for the next step. |
-| Ship fast, then test | First version fast. Touched tests only. Full suite once per branch. |
+| Preview early, done in full | First version fast, labelled a preview. Done means the ask in full, with evidence. Touched tests only. Full suite once per branch. |
 | Lean review | Builder self-checks, then one independent reviewer given the code, never the builder's own verdict. `FILE:LINE \| severity \| problem \| fix` findings, one fix round, no audit of an audit. Ordinary work ships first. Full checks for money, legal, security and migrations. |
 | Ask only real questions | Money, legal, messages to people, pushes and deploys, real choices. One recommended option. |
 | Save as you go | Decisions and state go to disk the moment they happen. Nine-file folder standard. |
@@ -153,15 +153,15 @@ you copied it by hand.
 |---|---|---|---|
 | `context_guard.py` | Every prompt and after every tool call | Starts a short Python process each time (a small, constant cost per tool call) that reads the end of the transcript. Once per climb past `FM_WRAP_AT` tokens it adds a reminder to save state and keep working. Keeps one small marker file per session in `FM_STATE_DIR`. | `FM_CONTEXT_GUARD=0` |
 | `skill_router.py` | Every prompt | Adds a line naming up to two installed skills that match the message. | `FM_SKILL_ROUTER=0` |
-| `no_idle_stop.py` | When the agent tries to end its turn | If the reply has a `Next (me):` line with unstarted work and no `BLOCKED:`, it blocks the stop once and tells the agent to start that work (or move anything that needs your yes to `Next (you)`). A reply without that label is never blocked. | `FM_NO_IDLE=0` |
+| `no_idle_stop.py` | When the agent tries to end its turn | If the reply has a `Next (me):` line with unstarted work and no line starting with `BLOCKED:`, it blocks the stop once and tells the agent to start that work (or move anything that needs your yes to `Next (you)`). A reply without that label is never blocked. Only running words in your own items count, never words under `Next (you)`. | `FM_NO_IDLE=0` |
 | `after_compact.py` | Right after a compaction | Adds a reminder to re-read `Memory.md`, `handoff.md` and `updates.md` before carrying on. | `FM_AFTER_COMPACT=0` |
 | `agent_tag_guard.py` | Before each helper launch | Off by default. When on, refuses a helper launch whose description does not start with `[task:<id>]`. | On only with `FM_TAG_GUARD=1` |
 | `context_guard.py` (launch check) | Before each helper launch | Refuses a fork above `FM_FORK_MAX` (a fork carries the whole history). When `FM_BLOCK_AT` is set, refuses a launch above it until a fresh resume point is written. | `FM_CONTEXT_BLOCK=0` |
 | `wrap_trigger.py` | Every prompt | Adds the wrap-up protocol only when your whole message is the wrap phrase (default "wrap up everything"). | `FM_WRAP_TRIGGER=0` |
 | `pre_compact.py` | Before a compaction | Asks the summary to keep the resume pointers, helper states and your decisions in full. | `FM_PRE_COMPACT=0` |
-| `last_asks.py` | End of turn and every prompt | Saves commands and questions handed to you in one per-session file in `FM_STATE_DIR`. When your whole message is "again", shows that file word for word without a model call. | `FM_LAST_ASKS=0` |
-| `away_guard.py` | Every prompt and before shell commands | After you say the away word, refuses common push, merge, deploy, release, publish, apply and migrate commands until your next message. It does not see aliases, web requests (`curl`, `gh api`) or scripts whose name does not say what they do. | `FM_AWAY_GUARD=0` |
-| `heavy_job_gate.py` | Before heavy shell commands and helper launches | Prints how many heavy jobs the machine can take now (`tools/capacity.py`). Warns only. | `FM_HEAVY_GATE=0` |
+| `last_asks.py` | End of turn and every prompt | Saves shell commands (fences marked bash, sh, shell, zsh or console) and the closing questions handed to you in one per-session file in `FM_STATE_DIR`; `Next (you): nothing` clears it. When your whole message is "again", shows that file word for word without a model call. | `FM_LAST_ASKS=0` |
+| `away_guard.py` | Every prompt and before shell commands | After you say the away word, refuses common push, merge, deploy, release, publish, apply and migrate commands, opening a pull request and `gh api` calls that merge or release, until your next message. It does not see aliases, other web requests (`curl`, other `gh api` calls) or scripts whose name does not say what they do. | `FM_AWAY_GUARD=0` |
+| `heavy_job_gate.py` | Before heavy shell commands and helper launches | Prints how many heavy jobs the machine can take now (`tools/capacity.py`). A single-file test run and a read-only helper are not heavy. Warns only. | `FM_HEAVY_GATE=0` |
 
 Set these variables in your shell or in the `env` block of your Claude Code `settings.json`. The plugin changes
 nothing else on your machine: no settings files, no git config and no files outside your project's task folders,
@@ -274,7 +274,7 @@ Use frontier-mode for this. Add CSV export to the reports page and cover it with
 ```
 
 ```text
-Wrap up: save the state of this task so another session can pick it up.
+wrap up everything
 ```
 
 ```text
@@ -385,9 +385,11 @@ git clone https://github.com/bhaweshtibrewal/frontier-mode
 ### Manual copy
 
 1. Copy `skills/frontier-mode/` to `~/.claude/skills/frontier-mode/` (or to `.claude/skills/` in a project).
-2. Copy the hook scripts from `hooks/` and the `tools/` folder to `~/.claude/hooks/frontier-mode/`.
+2. Copy the `hooks/` and `tools/` folders side by side into `~/.claude/frontier-mode/` (so you get
+   `~/.claude/frontier-mode/hooks/` and `~/.claude/frontier-mode/tools/`). The heavy job gate looks for `tools/` next to
+   `hooks/` (or inside it, or at `FM_TOOLS_DIR`).
 3. Add the hooks to `~/.claude/settings.json`. Use `hooks/hooks.json` as the model and replace
-   `${CLAUDE_PLUGIN_ROOT}/hooks` with `~/.claude/hooks/frontier-mode`.
+   `${CLAUDE_PLUGIN_ROOT}` with `~/.claude/frontier-mode`. The skill runs its tools from the same place.
 
 ### Other agents (Codex, Cursor and more)
 

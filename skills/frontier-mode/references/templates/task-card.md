@@ -5,6 +5,10 @@ Launch description: `[task:<id>] <short title>`
 ```
 GOAL
 <One or two sentences on the outcome.>
+Accepted when the user sees: <their own words>
+
+EXISTING PATTERN (reuse, do not rewrite)
+- <path>: <the helper or sibling feature to follow>
 
 CONTEXT (read first)
 - <path>: <why it matters>
@@ -18,6 +22,7 @@ WRITE ONLY
 - Branch or worktree: <name>
 
 DONE WHEN
+- <for a bug: the reproduction that failed before now passes>
 - <check 1, for example: tests in tests/test_export.py pass>
 - <check 2, for example: the page renders at the local URL with no console errors>
 
@@ -29,8 +34,8 @@ LIMITS
   allows it; never push), write the handoff, stop.
 - Headless browser only.
 
-FAILED APPROACHES (do not retry)
-- <what was tried and why it failed, or "none">
+FAILED APPROACHES (retry only if the conditions changed)
+- <what was tried, why it failed, the conditions at the time, or "none">
 
 HAND-BACK
 End with the HANDOFF block from templates/handoff.md. Keep the report under about 1,500 characters.

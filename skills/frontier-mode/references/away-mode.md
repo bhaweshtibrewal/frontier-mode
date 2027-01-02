@@ -8,12 +8,13 @@ work an away run unless the user used the word. The away guard hook sets a marke
 - Walk the project's backlog before going quiet. Anything that is not money, legal wording, a message to a person
   or the user's own click gets built, behind an off switch (a feature flag) where it touches live behaviour, or
   drafted as a spec plus one question.
-- Fill helpers up to the capacity limit (`references/machine-capacity.md`), not one at a time.
+- Run independent pieces side by side up to the capacity limit (`references/machine-capacity.md`), one builder per
+  piece. The limit is a ceiling: more pieces at once, never more helpers for one piece.
 - Each lane works on its own branch or worktree.
 - Never push, merge into a shared branch, apply a live migration, change a live setting, take an open decision or
-  mark anything verified live. The away guard refuses the common commands; the rule covers the rest. It does not see an
-  alias, a script whose name does not say deploy, release, publish or migrate, a web request (`curl`, `gh api`) or a tool
-  it does not know.
+  mark anything verified live. The away guard refuses the common commands, opening a pull request and `gh api` calls that
+  merge or release; the rule covers the rest. It does not see an alias, a script whose name does not say deploy,
+  release, publish or migrate, other web requests (`curl`, other `gh api` calls) or a tool it does not know.
 - A refused action becomes a written command in the one waiting list, with one line on what it does.
 
 ## The one waiting list
