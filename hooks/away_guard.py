@@ -12,7 +12,9 @@ It is a seat belt against mistakes, not a wall against somebody who wants around
 the way the shell does (every such reader differs from the shell somewhere). It reads the whole command text once:
   1. Quotes, backslashes, $'...' escapes, invisible format characters, wide or styled letters and capitals are
      normalised. The text is read three ways: with every $NAME, ${...}, $(...) and backtick part kept, deleted or
-     replaced by a space. Brace lists ({a,b}, {1..3}) are spelled out. Words are runs of a-z and 0-9.
+     replaced by a space. Each quote level a nested shell would remove is read, and all of it again with every
+     backslash escape decoded the way printf and echo -e would. Brace lists ({a,b}, {1..3}) are spelled out last and
+     counted before they are built. Words are runs of a-z and 0-9.
   2. Refused when any of these stands anywhere, also inside a message, a comment or a here-document:
      push, publish, unpublish, deploy, release, merge, migrate, send-pack, http-push; vercel, wrangler, netlify;
      gh with a pr, issue, workflow, run, repo, secret, variable, gist or label word that writes; gh api with a write
@@ -182,19 +184,38 @@ def _plain(text):
     return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
 
 
-def normalise(command):
-    """The whole command as plain lower-case text. Quote removal runs again for each level a nested shell would
-    read (bash -c "bash -c \\"..\\""), then every quote and backslash still left is dropped. CUT marks where each stood until the views are made."""
+def _decode_escapes(command):
+    """The command with every backslash escape decoded, the way printf and echo -e would (\\x73, \\163, \\n)."""
+    out, i = [], 0
+    while i < len(command):
+        if command[i] == "\\" and i + 1 < len(command):
+            ch, i = _ansi_escape(command, i + 1)
+            out.append(ch)
+        else:
+            out.append(command[i])
+            i += 1
+    return "".join(out)
+
+
+def readings(command):
+    """The command as plain lower-case texts: after each quote-removal pass (one per level a nested shell would read,
+    bash -c "bash -c \\"..\\""), with every quote and backslash still left dropped. The same again with backslash
+    escapes decoded first. CUT marks where each quote or backslash stood until the views are made."""
     if len(command) > MAX_WORK or "\\`" in command:  # an escaped backtick re-pairs the others once backslashes go
         raise TooMuch()
-    text = _plain(command)
-    for _ in range(MAX_SHELLS + 2):
-        new = _quote_pass(text)
-        if new == text:
-            break
-        text = new
-    text = text.replace("'", CUT).replace('"', CUT).replace("\\", CUT)
-    return _plain(text).lower()
+    texts = []
+    for start in (command, _decode_escapes(command)):
+        text = _plain(start)
+        for _ in range(MAX_SHELLS + 2):
+            new = _quote_pass(text)
+            done = new == text
+            text = new
+            reading = _plain(text.replace("'", CUT).replace('"', CUT).replace("\\", CUT)).lower()
+            if reading not in texts:
+                texts.append(reading)
+            if done:
+                break
+    return texts
 
 
 def _strip_expansions(text, repl):
@@ -233,18 +254,23 @@ def _spell_braces(text):
                 else:
                     a, _, b = inner.partition("..")
                     b = b.split("..")[0]
-                    if a.isdigit() and b.isdigit() and abs(int(a) - int(b)) < MAX_VARIANTS:
-                        step = 1 if int(b) >= int(a) else -1
-                        items = [str(k) for k in range(int(a), int(b) + step, step)]
+                    if a.isdigit() and b.isdigit() and len(a) < 7 and len(b) < 7:  # digits never spell a word
+                        lo, hi = int(a), int(b)
                     elif len(a) == 1 and len(b) == 1:
-                        step = 1 if ord(b) >= ord(a) else -1
-                        items = [chr(k) for k in range(ord(a), ord(b) + step, step)]
+                        lo, hi = ord(a), ord(b)
                     else:
+                        lo = hi = None
+                    if lo is None:
                         items = [inner]
+                    elif abs(hi - lo) + 1 + len(nxt) > MAX_VARIANTS:  # counted before anything is built
+                        raise TooMuch()
+                    else:
+                        step = 1 if hi >= lo else -1
+                        items = [str(k) if a.isdigit() else chr(k) for k in range(lo, hi + step, step)]
+                if len(items) + len(nxt) > MAX_VARIANTS:
+                    raise TooMuch()
                 for item in items:
                     nxt.append(w[:m.start()] + item + w[m.end():])
-                if len(nxt) > MAX_VARIANTS:
-                    raise TooMuch()
             words = nxt
             if done:
                 break
@@ -259,14 +285,8 @@ def _spell_braces(text):
 
 
 def _views(text):
-    """The three readings of the normalised text (kept, deleted, spaced), brace lists spelled out in each."""
-    views = []
-    for v in (text, _strip_expansions(text, ""), _strip_expansions(text, " ")):
-        v = v.replace(CUT, "")
-        views.append(v)
-        if "{" in v:
-            views.append(_spell_braces(v))
-    return views
+    """The three views of one reading: expansions kept, deleted and spaced out."""
+    return [v.replace(CUT, "") for v in (text, _strip_expansions(text, ""), _strip_expansions(text, " "))]
 
 
 def _gh_api_writes(chunks):
@@ -335,7 +355,12 @@ def _view_refused(view):
 def refused(command):
     """True when the command holds an outward word or a git subcommand that is not git's own. Raises TooMuch when the
     command is too long or too deep to check: the caller refuses then."""
-    return any(_view_refused(v) for v in _views(normalise(command)))
+    views = []
+    for text in readings(command):
+        views.extend(v for v in _views(text) if v not in views)
+    if any(_view_refused(v) for v in views):
+        return True
+    return any(_view_refused(_spell_braces(v)) for v in views if "{" in v)  # brace lists last: they may refuse as too much
 
 
 def _state_dir():

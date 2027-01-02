@@ -95,6 +95,18 @@ def test_local_forms_do_not_feed_git():
           ["git stash push", "git merge-base a b", "ls | xargs wc -l"])
 
 
+def test_review_8_brace_counts_escapes_and_local_position():
+    guard = load()
+    for command in ("echo {\x00..\U0010ffff}", "echo {a..z}{a..z}", "echo {" + ",".join("x" * 100) + "}"):
+        start = time.monotonic()
+        assert decide(guard, command), "too many brace words must refuse: %r" % command[:30]
+        assert time.monotonic() - start < 0.1, "brace words must be counted before they are built"
+    check(["printf 'git pu\\x73h' | sh", 'echo -e "npm pub\\x6cish" | sh', "printf 'npm pub\\154ish' | bash",
+           "printf 'vercel\\x20--prod' | sh", "git log --grep 'stash push'", "echo git stash push | sh",
+           "git -C /r stash push && echo x"],
+          ["git stash push", "git merge-base a b", 'echo "a\\tb"', "printf '%s\\n' ok"])
+
+
 def test_tools_whose_only_job_is_outward():
     check(["vercel", "vercel --prod", "npx vercel ls", "wrangler whoami", "bunx wrangler@3 dev", "netlify status",
            "fly deploy", "flyctl deploy", "twine upload dist/*", "cargo publish", "gem push x.gem", "docker push img",

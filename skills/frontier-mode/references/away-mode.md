@@ -18,7 +18,8 @@ work an away run unless the user used the word. The away guard hook sets a marke
 ## The away guard: a seat belt, not a wall
 
 While away, the away guard hook reads the whole shell command once. It first removes quotes, backslashes, `$'...'`
-escapes, invisible characters and capitals. It refuses the command when any of these stands anywhere in the text:
+escapes, invisible characters and capitals. It also reads the text with every backslash escape decoded, as printf and
+`echo -e` would. It refuses the command when any of these stands anywhere in the text:
 
 - an outward word: push, publish, unpublish, deploy, release, merge, migrate, send-pack, http-push
 - a tool whose job is outward: vercel, wrangler, netlify
