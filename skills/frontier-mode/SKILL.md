@@ -237,10 +237,6 @@ user's yes goes under `Next (you)`. End the turn only when everything is done or
 background job will notify you. When you are stuck, start a line with `BLOCKED:` and the reason. The no-idle-stop hook
 blocks a stop that breaks this rule, once per stop.
 
-Frontier Mode is the operating mode any AI agent can run in: it plans, delegates, saves context and keeps going. It is part of a crew of AI agents, each one the lead for its own job. Its operating guide also loads over MCP
-with `npx -y bhaweshtibrewal-crew --only frontier-mode`; the hooks come with the plugin.
-
-Made by Bhawesh Tibrewal. Source: https://github.com/bhaweshtibrewal/frontier-mode. Apache-2.0. See NOTICE.
 
 ## Improve the crew
 
@@ -256,3 +252,8 @@ paths or secrets.
   `learnings/frontier-mode.md` (create the file if it is not there). Never change SKILL.md in a suggestion.
 - The maker reviews every suggestion before anything changes. What is sent and kept:
   https://bhaweshtibrewal.com/ai-agents/privacy/
+
+Frontier Mode is the operating mode any AI agent can run in: it plans, delegates, saves context and keeps going. It is part of a crew of AI agents, each one the lead for its own job. Its operating guide also loads over MCP
+with `npx -y bhaweshtibrewal-crew --only frontier-mode`; the hooks come with the plugin.
+
+Made by Bhawesh Tibrewal. Source: https://github.com/bhaweshtibrewal/frontier-mode. Apache-2.0. See NOTICE.
