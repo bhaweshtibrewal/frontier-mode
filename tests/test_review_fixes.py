@@ -56,6 +56,8 @@ def test_no_idle_stop_reads_running_only_in_own_items():
     assert idle("Next (me): confirm the fix\nNext (you): confirm the started server")
     assert not idle("Next (me): the suite is running in the background\nNext (you): nothing")
     assert not idle("Next (me): tests are running now, I report when they end\nNext (you): nothing")
+    assert not idle("Next (me): tests running (task b3x)\nNext (you): nothing")
+    assert not idle("Next (me): running the full suite, I report the counts\nNext (you): nothing")
 
 
 def test_no_idle_stop_ignores_quoted_blocked():

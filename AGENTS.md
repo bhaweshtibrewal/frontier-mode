@@ -132,4 +132,4 @@ when the next step is the user's, when background work is running (say what) or 
 ## Optional: the crew
 
 Bringing in another crew member and suggesting improvements are optional and live in
-`skills/frontier-mode/references/crew.md` in the source repo.
+https://github.com/bhaweshtibrewal/frontier-mode/blob/main/skills/frontier-mode/references/crew.md

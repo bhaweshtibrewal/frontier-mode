@@ -20,9 +20,9 @@ This skill never asks you to push, deploy, release or commit to a shared branch 
 user's instruction (or the project's own written rules). Work-in-progress commits go only on a local branch the
 user owns, and only when the user's project rules allow an agent to commit.
 
-Read this file once per session. Open a reference file only when its task comes up. `TOOLS` below means the plugin's
-`tools/` folder: two levels above this skill's folder (`<this skill's folder>/../../tools`), or `tools/` in a clone of
-the repo. It is never a `tools/` folder of the user's project.
+Read this file once per session. Open a reference file only when its task comes up. `TOOLS` below means Frontier Mode's own
+`tools/` folder: `<this skill's folder>/../../tools` in a plugin install, `~/.claude/frontier-mode/tools` in a manual
+copy (README) and `tools/` in a clone of the repo. It is never a `tools/` folder of the user's project.
 
 | Before you | Read |
 |---|---|

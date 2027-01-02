@@ -13,7 +13,7 @@ A plan on the screen is not progress.
 The turn may end when:
   - the "Next (me):" line is missing, empty or says nothing / none / done
   - the Next (me) list, or the lines after it up to a "Next (you):" line, says the work is running
-    ("is running", "running in the background", started, launched, in progress). Words under
+    (running, in the background, started, launched, in progress). Words under
     Next (you) never count, and "the running server" is not a job that runs.
   - a line starts with "BLOCKED:" (also right after a bullet or the Next (me) label). A quoted
     `BLOCKED:` inside a sentence does not count.
@@ -35,8 +35,7 @@ TAIL_BYTES = 2 * 1024 * 1024  # read only the end of a long transcript
 
 EMPTY = re.compile(r"^\W*(nothing|none|n/?a|done|no further work|-)?\W*$", re.I)
 NEG = r"(?<!\bnot )(?<!\bnot yet )(?<!\bnever )(?<!n't )"
-RUNNING = re.compile(NEG + r"\b(?:(?:is|are|now|still|already|keeps?|was|were)\s+running|running\s+(?:now|in the background|in a helper)|"
-                     r"in the background|started|launched|in progress|kicked off|underway)\b|\(running\)|^\W*running\b", re.I | re.M)
+RUNNING = re.compile(NEG + r"(?<!\bthe )(?<!\ba )(?<!\ban )\b(running|in the background|started|launched|in progress|kicked off|underway)\b", re.I)
 BLOCKED = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?(?:Next \(me\):\s*(?:\*\*)?\s*)?BLOCKED:", re.M | re.I)
 OTHER_LABEL = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?Next \((?!me\))[^)]*\):", re.I)
 

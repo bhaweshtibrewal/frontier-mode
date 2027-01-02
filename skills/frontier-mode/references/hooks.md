@@ -14,6 +14,7 @@
 | `agent_tag_guard.py` | PreToolUse (Agent, Task) | Refuses untagged helper launches | off unless `FM_TAG_GUARD=1` |
 
 All hooks use the Python standard library only and fail open: an error never blocks a session.
-Tools (in the plugin's `tools/` folder, two levels above this skill's folder): `crew_check.py` (setup, crew check,
+Tools (Frontier Mode's own `tools/` folder: two levels above the skill's folder in a plugin install,
+`~/.claude/frontier-mode/tools` in a manual copy): `crew_check.py` (setup, crew check,
 merge, log), `capacity.py` (heavy-job capacity). Opt-in per
 repo: `git-hooks/pre-push` (quota check, protected-paths lock, notes-only block). Detail: `references/landing.md`.

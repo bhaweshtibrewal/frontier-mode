@@ -13,7 +13,7 @@ someone.
 | Public statements | Anything published under the user's or the organisation's name |
 | Irreversible deletes | Deleting data, accounts or history that cannot be restored |
 | Secrets | Creating, rotating or revealing credentials |
-| Pushes, deploys and releases | Pushing to a remote, deploying, releasing, publishing a package, merging into a shared branch. Skip the question only when the user told you to do it in this task or the project's own written rules say so. |
+| Pushes, deploys and releases | Pushing to a remote, deploying, releasing, publishing a package, merging into a shared branch. Skip the question only when the user told you to do it in this task, the project's own written rules say so or the user chose `standard` autonomy for reviewed work (`landing.md`). |
 | Commits on shared branches | Committing to main or any branch other people use |
 
 ## Has its own checks (checks, not questions)
