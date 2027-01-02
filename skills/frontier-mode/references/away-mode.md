@@ -28,6 +28,8 @@ escapes, invisible characters and capitals. It also reads the text with every ba
 - terraform or tofu apply, pulumi up, kubectl apply, helm upgrade, twine upload, alembic upgrade, eas submit and
   supabase migration up
 - a git subcommand that is not one of git's own, because a git alias can hide a push
+- text piped or redirected into a shell or an evaluator (`| sh`, `| bash`, `| source`, `bash <<< text`, `bash <(...)`,
+  `| python -`, `| node -`), whatever it says, also when `FM_AWAY_DENY` replaces the word list
 
 Only two local forms do not count: `git stash push` and `git merge-base`, and only when nothing else outward stands in
 the command and no shell, `xargs`, `parallel`, `eval` or `source` could hand those words to git. False positives are accepted while away: `git commit -m "push later"`, `grep -r deploy .`,
@@ -35,6 +37,8 @@ the command and no shell, `xargs`, `parallel`, `eval` or `source` could hand tho
 with the file tool and pass the file (`git commit -F file`), use the file tools to read or search, run the command an
 alias stands for or add the command to the waiting list. A command too long, too deeply nested or too tangled to check (a
 `$((...))`, an escaped backtick) is refused as well, and so is one that breaks the check.
+The check has its own deadline (`FM_AWAY_DEADLINE`, default 2 seconds, at most 8): a command it cannot finish in time
+is refused, because a hook that runs out of time would let the command run.
 
 It does not see a command built at run time from a variable or from encoded text, an alias or function defined earlier,
 a script whose name says nothing, other web requests (`curl`) or a tool it does not know. Real protection is branch

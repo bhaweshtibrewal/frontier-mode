@@ -45,6 +45,12 @@ files first and only what held was changed.
   positives are accepted (a commit message that says push, `grep -r deploy`, `vercel logs`, any git alias), and the note
   says how to go on. A command over 16,000 characters, nested too deep or too tangled to check is refused in well under a second. Real
   protection is branch protection and tokens without write rights.
+- Changed (away guard, round 4, the last): backslash escapes are decoded at every quote level, also the `\0NNN` form
+  that `echo -e` and `printf %b` read. Text piped or redirected into a shell or an evaluator (`| sh`, `| source`,
+  `bash <<< text`, `bash <(...)`, `| python -`) is refused whatever it says, also with `FM_AWAY_DENY` set. So is a
+  `%b`, `\0NNN` or doubled backslash next to a shell word. The check has its own deadline (`FM_AWAY_DEADLINE`, default
+  2 seconds, at most 8) checked in every loop: over it the command is refused, so the hook never reaches its timeout,
+  which would let the command run. A crafted 16,000 character worst case is refused in about 0.1 seconds.
 - Fixed: the pre-push hook let a push through when the hook itself failed, even with protected paths set. It refuses
   now whenever protected paths are set (or cannot be read); without them it still lets the push through and says so.
 - Fixed: a new branch skipped commits that any other remote (a fork) already had. It is checked against the remote being

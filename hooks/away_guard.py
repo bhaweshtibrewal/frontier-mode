@@ -21,7 +21,10 @@ the way the shell does (every such reader differs from the shell somewhere). It 
      method or a field (-f, -F, --field, --raw-field, --input); graphql with mutation; terraform or tofu with apply or
      destroy; pulumi up or destroy; kubectl, helm, twine, alembic, eas, supabase and hub with their writing words.
   3. A git command whose subcommand is not one of git's own is refused, because a git alias can hide a push.
-  4. Two local forms do not count: "git stash push" and "git merge-base", and only when no shell, xargs, parallel,
+  4. Text piped or redirected into a shell or an evaluator is refused whatever it says: | sh, | bash, | source,
+     | xargs sh, sh < file, bash <<< text, bash <(...), | python -, | node -. So is a %b or \\0NNN escape, or a doubled
+     backslash, next to a shell word, eval, source, $( or a backtick: these spell a word at run time.
+  5. Two local forms do not count: "git stash push" and "git merge-base", and only when no shell, xargs, parallel,
      eval or source word stands in the command (echo stash push | xargs -n1 git is a push). Any other word refuses.
 False positives are accepted while away: a commit message that says "push" is refused, the note says how to go on.
 What it does not see: a command built at run time from a variable or from encoded text, an alias or function defined
@@ -34,8 +37,10 @@ Environment:
   FM_AWAY_DENY       a Python regular expression that replaces the built-in list of refused commands. A pattern
                      that is not valid is not used: the built-in list stays on
   FM_STATE_DIR       folder for the marker (same default as the context guard)
+  FM_AWAY_DEADLINE   seconds the check may take (default 2, at most 8, under the hook's 10 second timeout). Over it the
+                     command is refused. The pipe rule above also holds when FM_AWAY_DENY is set
 
-The check is linear in the length of the command. A command longer than MAX_WORK characters, with more than
+The check is linear in the length of the command and every loop checks the deadline. A command longer than MAX_WORK characters, with more than
 MAX_WRAPPERS wrapper words or MAX_SHELLS shell words or brace lists that spell out too much, is refused while away. So
 is a command whose check breaks: a hook that fails or runs out of time would let the command run.
 
@@ -43,16 +48,20 @@ Standard library only. Bad input never blocks outside away mode. When the state 
 switched on, and it says so.
 """
 import json
+import math
 import os
 import re
 import stat
 import sys
+import time
 import unicodedata
 
 MAX_WORK = 16000       # longest command checked, in characters
 MAX_WRAPPERS = 24      # sudo, env, nice, ssh, watch ... words in one command
 MAX_SHELLS = 6         # bash, sh, zsh ... words in one command (a deeper nesting is refused)
 MAX_VARIANTS = 64      # words one brace list may spell out
+DEADLINE = 2.0         # seconds the check may take (FM_AWAY_DEADLINE); a hook that times out would let the command run
+DEADLINE_MAX = 8.0     # the hook's own timeout is 10 seconds
 
 OUTWARD = {"push", "publish", "unpublish", "deploy", "release", "merge", "migrate", "send-pack", "http-push"}
 OUTWARD_TOOLS = {"vercel", "wrangler", "netlify"}
@@ -97,11 +106,44 @@ LOCAL_FORMS = re.compile(r"(?<![a-z0-9])git[ \t]+(?:merge-base|stash[ \t]+push)(
 # Words that can hand text to git as a command (echo stash push | xargs -n1 git): the local forms do not count then.
 FEEDERS = SHELLS | {"xargs", "parallel", "eval", "source"}
 CUT = "\x01"  # stands where a quote or backslash was, so $NAME ends there as it does in the shell
+# Piped or redirected text must never reach these while away: they run it (the words could be spelled at run time).
+PIPE_SHELLS = SHELLS | {"csh", "tcsh", "ash", "mksh", "yash", "busybox", "source", ".", "eval"}
+EVALUATOR = re.compile(r"(?:python[0-9.]*|pypy[0-9.]*|node|nodejs|perl[0-9.]*|ruby|php|lua|deno|bun|osascript|tclsh|pwsh)$")
+STDIN_FILES = ("/dev/stdin", "/dev/fd/", "/proc/self/fd/")
+PIPE_CUTS = set(";&|\n")
+SKIP = re.compile(r"[-({!]|[0-9][0-9.]*[smhd]?$|[a-z_][a-z0-9_]*=")
+OCTAL_OR_B = re.compile(r"%[-+ #0-9.]*b|\\0[0-7]")  # printf %b and echo -e \0NNN
+DOUBLE_BACKSLASH = "\\\\"
 ESCAPES = {"a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 
 
 class TooMuch(Exception):
-    """The command is too long, too deep or too tangled to check. It is refused."""
+    """The command is too long, too deep or too tangled to check (or the check ran out of time). It is refused."""
+
+
+_deadline = [None]
+
+
+def deadline_seconds():
+    """FM_AWAY_DEADLINE when it is a finite number above 0 (at most DEADLINE_MAX), else DEADLINE. nan or inf never
+    fire, so they are not used."""
+    try:
+        value = float(os.environ.get("FM_AWAY_DEADLINE", "").strip() or DEADLINE)
+    except ValueError:
+        return DEADLINE
+    if not math.isfinite(value) or value <= 0:
+        return DEADLINE
+    return min(value, DEADLINE_MAX)
+
+
+def arm_deadline():
+    _deadline[0] = time.monotonic() + deadline_seconds()
+
+
+def _tick():
+    """Called inside every loop: past the deadline the check stops and the command is refused."""
+    if _deadline[0] is not None and time.monotonic() > _deadline[0]:
+        raise TooMuch()
 
 
 def _ansi_escape(text, i):
@@ -130,8 +172,11 @@ def _ansi_escape(text, i):
 
 def _quote_pass(command):
     """One pass of the shell's quote removal: quotes and backslashes dropped, $'...' escapes decoded."""
-    out, quote, i, n = [], "", 0, len(command)
+    out, quote, i, n, steps = [], "", 0, len(command), 0
     while i < n:
+        steps += 1
+        if not steps & 255:
+            _tick()
         c = command[i]
         if quote == "'":
             if c == "'":
@@ -184,11 +229,21 @@ def _plain(text):
     return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
 
 
-def _decode_escapes(command):
-    """The command with every backslash escape decoded, the way printf and echo -e would (\\x73, \\163, \\n)."""
-    out, i = [], 0
+def _decode_escapes(command, echo=False):
+    """The command with every backslash escape decoded, the way printf would (\\x73, \\163, \\n). With echo, \\0NNN
+    reads the way echo -e and printf %b read it (a 0 and up to three more octal digits)."""
+    out, i, steps = [], 0, 0
     while i < len(command):
-        if command[i] == "\\" and i + 1 < len(command):
+        steps += 1
+        if not steps & 255:
+            _tick()
+        if echo and command.startswith("\\0", i):
+            j = i + 2
+            while j < len(command) and j < i + 5 and command[j] in "01234567":
+                j += 1
+            out.append(chr(int(command[i + 2:j] or "0", 8) & 0xFF))
+            i = j
+        elif command[i] == "\\" and i + 1 < len(command):
             ch, i = _ansi_escape(command, i + 1)
             out.append(ch)
         else:
@@ -204,10 +259,14 @@ def readings(command):
     if len(command) > MAX_WORK or "\\`" in command:  # an escaped backtick re-pairs the others once backslashes go
         raise TooMuch()
     command = command.replace("\\\n", "")  # the shell drops a line continuation before it reads anything else
-    texts = []
-    for start in (command, _decode_escapes(command)):
+    texts, starts = [], []
+    for start in (command, _decode_escapes(command), _decode_escapes(command, echo=True)):
+        if start not in starts:
+            starts.append(start)
+    for start in starts:
         text = _plain(start)
         for _ in range(MAX_SHELLS + 2):
+            _tick()
             new = _quote_pass(text)
             done = new == text
             text = new
@@ -223,6 +282,7 @@ def _strip_expansions(text, repl):
     """Simple expansions deleted (repl "") or spaced out (repl " "). A few passes reach nested ones. Nesting deeper than
     that, or a $(, ${ or backtick left over that no pattern matches, is too tangled to check: refused."""
     for _ in range(8):
+        _tick()
         new = EXPANSION.sub(repl, text)
         if new == text:
             break
@@ -241,9 +301,11 @@ def _spell_braces(text):
     def spell(chunk):
         words = [chunk]
         for _ in range(8):
+            _tick()
             done = True
             nxt = []
             for w in words:
+                _tick()
                 m = next((m for m in BRACE.finditer(w) if "," in m.group(1) or ".." in m.group(1)), None)
                 if not m:
                     nxt.append(w)
@@ -291,6 +353,7 @@ def _views(text):
     views = []
     for base in (text, text.replace(CUT, "")):
         for v in (base, _strip_expansions(base, ""), _strip_expansions(base, " ")):
+            _tick()
             v = v.replace(CUT, "")
             if v not in views:
                 views.append(v)
@@ -323,6 +386,8 @@ def _gh_api_writes(chunks):
 def _git_unknown(chunks, names=()):
     """True when a git command's subcommand is not one of git's own (it may be an alias of push)."""
     for i, c in enumerate(chunks):
+        if not i & 255:
+            _tick()
         if c != "git" and not c.endswith("/git"):
             continue
         j = i + 1
@@ -335,11 +400,87 @@ def _git_unknown(chunks, names=()):
     return False
 
 
+def _feeds_shell(chunks):
+    """True when text is piped or redirected into a shell or an evaluator: | sh, | sudo -u x bash, | xargs sh -c,
+    sh < file, bash <<< text, bash <(...), | python -, | node /dev/stdin. The first word that is not a wrapper, an
+    option, a number or NAME=value is the command; a shell anywhere after a wrapper also counts."""
+    segments, seg, piped = [], [], False
+    for k, c in enumerate(chunks):
+        if not k & 255:
+            _tick()
+        if c in PIPE_CUTS:
+            if seg:
+                segments.append((piped, seg))
+                seg, piped = [], c == "|"
+            elif c == "|":
+                piped = True
+            elif c != "&":  # |& keeps the pipe
+                piped = False
+        else:
+            seg.append(c)
+    if seg:
+        segments.append((piped, seg))
+    for piped, seg in segments:
+        _tick()
+        if not (piped or "<" in seg):
+            continue
+        names = [os.path.basename(c) for c in seg]
+        k = 0
+        while k < len(seg) and names[k] not in PIPE_SHELLS and (names[k] in WRAPPERS or SKIP.match(seg[k])):
+            k += 1
+        if k == len(seg):
+            continue
+        if names[k] in PIPE_SHELLS or seg[k].startswith(("$", "`")):
+            return True
+        if k and PIPE_SHELLS & set(names[k:]) and any(n in WRAPPERS for n in names[:k]):
+            return True  # sudo -u root sh, env -i bash, xargs -I{} sh -c
+        if EVALUATOR.match(names[k]):
+            rest = seg[k + 1:]
+            if "-" in rest or any(c.startswith(STDIN_FILES) for c in rest) or all(c.startswith("-") for c in rest):
+                return True
+    return False
+
+
+def _escape_trick(command, views):
+    """A %b or \\0NNN escape next to a shell word, eval, source, $( or a backtick, or a doubled backslash next to a
+    shell word: text that spells a word only when something runs it."""
+    flat = command.replace("'", "").replace('"', "")
+    if not (OCTAL_OR_B.search(flat) or DOUBLE_BACKSLASH in flat):
+        return False
+    shell = False
+    for v in views:
+        _tick()
+        if (PIPE_SHELLS - {"."}) & {os.path.basename(c) for c in CHUNK.findall(v)}:
+            shell = True
+            break
+    if OCTAL_OR_B.search(flat) and (shell or "$(" in command or "`" in command):
+        return True
+    return shell and DOUBLE_BACKSLASH in flat
+
+
+def _all_views(command):
+    views = []
+    for text in readings(command):
+        _tick()
+        views.extend(v for v in _views(text) if v not in views)
+    return views
+
+
+def feeds_text(command):
+    """The pipe and escape rules alone. They also hold when FM_AWAY_DENY replaces the word list: a piped shell can spell
+    any word the list holds."""
+    views = _all_views(command)
+    return _escape_trick(command, views) or any(_feeds_shell(CHUNK.findall(v)) for v in views)
+
+
 def _view_refused(view):
+    _tick()
     chunks = CHUNK.findall(view)
     names = [os.path.basename(c) for c in chunks]
     if sum(1 for c in names if c in WRAPPERS) > MAX_WRAPPERS or sum(1 for c in names if c in SHELLS) > MAX_SHELLS:
         raise TooMuch()
+    if _feeds_shell(chunks):
+        return True
     tokens = WORD.findall(view)
     words = set(tokens) | {a + "-" + b for a, b in zip(tokens, tokens[1:])}
     # The two local forms do not count (every other word does). They count again when a feeder stands anywhere.
@@ -363,9 +504,9 @@ def _view_refused(view):
 def refused(command):
     """True when the command holds an outward word or a git subcommand that is not git's own. Raises TooMuch when the
     command is too long or too deep to check: the caller refuses then."""
-    views = []
-    for text in readings(command):
-        views.extend(v for v in _views(text) if v not in views)
+    views = _all_views(command)
+    if _escape_trick(command, views):
+        return True
     if any(_view_refused(v) for v in views):
         return True
     return any(_view_refused(_spell_braces(v)) for v in views if "{" in v)  # brace lists last: they may refuse as too much
@@ -441,6 +582,7 @@ def on_bash(data):
         return 0
     # Away from here on: anything that breaks the check refuses, it never lets the command through.
     try:
+        arm_deadline()
         args = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
         command = args.get("command")
         if not isinstance(command, str):
@@ -452,7 +594,7 @@ def on_bash(data):
             deny = re.compile(own, re.I) if own else None
         except re.error:
             deny = None
-        hit = deny.search(command) is not None if deny else refused(command)
+        hit = (deny.search(command) is not None or feeds_text(command)) if deny else refused(command)
     except TooMuch:
         sys.stderr.write("[frontier-mode away guard] Refused while the user is away: this command is too long, too "
                          "deeply nested or too tangled to check. Split it into smaller commands, or add it to the waiting list for "
