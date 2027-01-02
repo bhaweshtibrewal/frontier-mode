@@ -30,8 +30,9 @@ files first and only what held was changed.
   too; `gh pr -R a/b merge` and `gh pr new` are refused; `push` anywhere behind `docker-compose`,
   `podman-compose` or `podman compose` is refused.
 - Fixed (attacker pass on the away guard): `bash -c -- 'git push'`, `bash -ce`, `find -exec`, `stdbuf`, `watch`,
-  `parallel`, `arch`, `xcrun`, `su -c`, `env -S`, `sudo -u git git push`, text piped into a shell, `$'git'` and
-  `${X}git`, `hub push`, `git send-pack`, `git http-push`, every git alias and `alias p='git push'` are refused.
+  `parallel`, `arch`, `xcrun`, `su -c`, `env -S`, `sudo -u git git push`, text piped into a shell (superseded in
+  round 7, below), `$'git'` and `${X}git`, `hub push`, `git send-pack`, `git http-push`, every git alias and
+  `alias p='git push'` are refused.
   gh commands that comment on, close or open a pull request or issue, start or rerun a workflow, sync, delete or edit
   a repo, set a secret or create a gist wait too.
 - Fixed (second and third review of the away guard): a long chain of wrappers made the check take minutes or crash,
@@ -50,12 +51,13 @@ files first and only what held was changed.
   `bash <<< text`, `bash <(...)`, `| python -`) is refused whatever it says, also with `FM_AWAY_DENY` set. So is a
   `%b`, `\0NNN` or doubled backslash next to a shell word. The check has its own deadline (`FM_AWAY_DEADLINE`, default
   2 seconds, at most 8) checked in every loop: over it the command is refused, so the hook never reaches its timeout,
-  which would let the command run. A crafted 16,000 character worst case is refused in about 0.1 seconds.
+  which would let the command run. A crafted 16,000 character worst case is refused in about 0.1 seconds. (The
+  pipe into a shell part is superseded in round 7, below.)
 - Changed (away guard, round 5): an eleventh review found six ways past the round 4 pipe reader, so it is gone. While
   away a command is refused when a pipe or redirect mark (`|`, `<`, `<<<`, `<(`, `>(`) and a shell or evaluator word
   (`sh`, `bash`, `eval`, `source`, `.`, `exec`, `python`, `node`, `perl` and the like) both stand anywhere in it, brace
   lists spelled out, also with `FM_AWAY_DENY` set. New false positives while away: `| python3 -m json.tool`,
-  `python3 tool.py < in`, `ls | grep sh`, `find . | wc -l`.
+  `python3 tool.py < in`, `ls | grep sh`, `find . | wc -l`. (Superseded in round 7, below.)
 - Loosened (away guard, rounds 6 and 7): replayed on 3,288 real commands, the round 5 guard refused 64 percent of
   them and the 0.5.2 guard 14 percent. Of 60 sampled refusals 58 were false, and the pipe plus shell or interpreter
   rule caught one live change in 781 refusals of its own, only by chance. It protected nothing: `python3 x.py` and
@@ -64,7 +66,7 @@ files first and only what held was changed.
   to a shell word and a `.` or a command name built at run time (`x | $0`, `s$(..)`, `/bin/$(..)`, `{fd}>f $0`,
   `>|f $0`, `A="a b" $0`) after a pipe or redirect. A quoted blank no longer splits a word (`git -c user.name="A B"
   commit` is not an alias) and `$((1+2))` or `$(python3 -c 'print(1)')` are read instead of refused as too tangled.
-  Now 48 percent of the same commands are refused; a sample of 40 held 29 false and 11 true (pushes, `gh pr merge`,
+  Now 48 percent of the same commands are refused; a sample of 40 held 28 false and 12 true (pushes, `gh pr merge`,
   `wrangler deploy` and `wrangler delete`). Most of the rest is the outward word found in a path, note, pattern or
   commit message. The guard is a tripwire for accidental outward actions, not a security boundary.
 - Fixed: the pre-push hook let a push through when the hook itself failed, even with protected paths set. It refuses

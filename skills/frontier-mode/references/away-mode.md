@@ -21,9 +21,9 @@ The guard catches ACCIDENTAL outward actions (a push, deploy, publish, release, 
 habit). It is not a sandbox: interpreters and scripts still run while away (`python3 x.py`, `node build.mjs`, a
 heredoc script), and any of them can do anything the user's tokens allow. Measured on 3,288 real commands from
 sessions that were not away: it refuses 48 percent (the 0.5.2 guard refused 14 percent), and in a seeded sample of 40
-refusals 29 were false (local work with an outward word in a path, a note, a grep pattern or a commit message). The
+refusals 28 were false (local work with an outward word in a path, a note, a grep pattern or a commit message). The
 true ones were pushes, `gh pr merge`, `npx wrangler deploy` and `wrangler delete`. It missed one live change that
-uses no outward word (a project script, `npm run static:switch -- on`).
+uses no outward word (a project script such as `npm run <script> -- on`).
 
 While away, the away guard hook reads the whole shell command once. It first removes quotes, backslashes, `$'...'`
 escapes, invisible characters and capitals. It also reads the text with every backslash escape decoded, as printf and
