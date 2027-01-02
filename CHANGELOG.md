@@ -69,6 +69,15 @@ files first and only what held was changed.
   Now 48 percent of the same commands are refused; a sample of 40 held 28 false and 12 true (pushes, `gh pr merge`,
   `wrangler deploy` and `wrangler delete`). Most of the rest is the outward word found in a path, note, pattern or
   commit message. The guard is a tripwire for accidental outward actions, not a security boundary.
+- Changed (away guard): command refusals are experimental and off by default. Set `FM_AWAY_GUARD=on` to turn them
+  on (anything else leaves them off; `0` no longer silences the away word). The away word still turns away mode on;
+  with refusals off every command passes and the agent is told once per away session that outward actions wait for
+  the user. Reason: a replay of 3,288 ordinary commands refused 48 percent, most of them false. It is a tripwire for
+  accidental outward actions, not a security boundary.
+- Fixed (away guard, fourteenth review): the git alias check read only the view with quoted spans as words, so
+  `bash -c 'git p'`, `sh -c "git p"`, `'git' p`, `\git p` and an alias line between comments with apostrophes passed.
+  It reads the quote-free views again; the quoted view only clears a hit whose git words all have their own
+  subcommand (`git -c user.name="A B" commit` still passes).
 - Fixed: the pre-push hook let a push through when the hook itself failed, even with protected paths set. It refuses
   now whenever protected paths are set (or cannot be read); without them it still lets the push through and says so.
 - Fixed: a new branch skipped commits that any other remote (a fork) already had. It is checked against the remote being

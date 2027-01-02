@@ -20,7 +20,10 @@ def run_hook(name, payload, env=None, home=None, raw=None):
     clean["HOME"] = home
     clean["FM_STATE_DIR"] = os.path.join(home, "state")
     clean["FM_SKILL_DIRS"] = os.path.join(home, "no-skills")
+    if name == "away_guard.py":  # setup for every away guard test: refusals on (off by default since 0.6.0)
+        clean["FM_AWAY_GUARD"] = "on"
     clean.update(env or {})
+    clean = {k: v for k, v in clean.items() if v is not None}  # None in env unsets a setting
     data = raw if raw is not None else json.dumps(payload)
     proc = subprocess.run([sys.executable, "-I", os.path.join(HOOKS, name)], input=data,
                           capture_output=True, text=True, timeout=30, env=clean, cwd=home)

@@ -183,8 +183,12 @@ def test_a_check_that_breaks_refuses_while_away():
     def broken(command, depth=0):
         raise RecursionError("too deep")
     guard.refused = broken
+    os.environ["FM_AWAY_GUARD"] = "on"  # refusals are off by default since 0.6.0
     payload = {"tool_name": "Bash", "session_id": "s1", "tool_input": {"command": "ls"}}
-    assert guard.on_bash(payload) == 2, "an error in the check must refuse while away"
+    try:
+        assert guard.on_bash(payload) == 2, "an error in the check must refuse while away"
+    finally:
+        os.environ.pop("FM_AWAY_GUARD", None)
 
 
 # 7 --------------------------------------------------------------------------------------------------------------
@@ -202,7 +206,7 @@ def test_container_push_behind_unknown_global_options():
 
 def run_hook_timed(payload, home, limit):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("FM_", "CLAUDE_", "XDG_"))}
-    env.update(HOME=home, FM_STATE_DIR=os.path.join(home, "state"))
+    env.update(HOME=home, FM_STATE_DIR=os.path.join(home, "state"), FM_AWAY_GUARD="on")
     start = time.monotonic()
     try:
         proc = subprocess.run([sys.executable, "-I", os.path.join(HOOKS, "away_guard.py")], input=json.dumps(payload),

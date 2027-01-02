@@ -50,7 +50,9 @@ copy (README) and `tools/` in a clone of the repo. It is never a `tools/` folder
 - A project has no `.crew/` folder yet, or the user says "reconfigure", "setup again" or "crew check".
 - You are about to brief or launch a helper, or the work spans several helpers or sessions.
 - The context guard says context is large, a compaction just happened or the user says the wrap phrase.
-- The user says the away word. (Its guard is a tripwire for accidental pushes and deploys, not a security boundary.)
+- The user says the away word. (Its guard is experimental and off by default; `FM_AWAY_GUARD=on` turns it on. A
+  replay refused 48 percent of ordinary commands, most of them false. It is a tripwire for accidental pushes and
+  deploys, not a security boundary.)
 
 Not for quick answers, look-ups or small edits. A small edit needs no helper, card or record, but it still gets the
 verify step: run the check that proves the edit before you say it is done.

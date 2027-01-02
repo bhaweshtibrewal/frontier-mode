@@ -5,8 +5,10 @@ UserPromptSubmit: when the WHOLE message is the away word (default "away"), an a
 for this session and the agent is pointed at references/away-mode.md. The next message that is not
 the away word means the user is back: the marker is cleared.
 
-PreToolUse (Bash): while the marker is set, a command that holds an outward word anywhere is refused (exit 2), with a
-note to write the command into the user's waiting list instead. Outside away mode the hook does nothing.
+PreToolUse (Bash): refusals are EXPERIMENTAL and OFF unless FM_AWAY_GUARD=on. Off, every command passes and the agent
+is told once per away session that outward actions wait for the user. On, while the marker is set, a command that
+holds an outward word anywhere is refused (exit 2), with a note to write the command into the user's waiting list
+instead. Outside away mode the hook does nothing.
 
 It is a tripwire for ACCIDENTAL outward actions, not a security boundary: interpreters and scripts still run while
 away (python3 x.py can do anything), so it never tries to stop somebody who wants around it. Measured on 3,288 real
@@ -23,7 +25,8 @@ does not try to read the shell the way the shell does. It reads the whole comman
      method or a field (-f, -F, --field, --raw-field, --input); graphql with mutation; terraform or tofu with apply or
      destroy; pulumi up or destroy; kubectl, helm, twine, alembic, eas, supabase and hub with their writing words.
   3. A git command whose subcommand is not one of git's own is refused, because a git alias can hide a push. It is
-     read with each quoted span as one word (git -c user.name="A B" commit is a commit).
+     read on the quote-free views; a view with each quoted span as one word only clears a hit whose git words all
+     have their own subcommand there (git -c user.name="A B" commit is a commit, bash -c 'git p' is refused).
   4. A pipe or redirect mark (| < <<< <( >() anywhere, with a . command or a command name built at run time ($0,
      ${0}, $BASH, $a$b, s$(..), /bin/$(..), a backtick or a brace list) in command position (first word; after ; & |
      ( ) or a newline; after a keyword, assignment, redirect, >| or {fd}>; anywhere after a wrapper word). It is read
@@ -40,7 +43,8 @@ other web requests (curl) and tools it does not know. For those the rule in
 references/away-mode.md holds. Real protection is branch protection and tokens without write rights.
 
 Environment:
-  FM_AWAY_GUARD      set to 0 to turn the hook off
+  FM_AWAY_GUARD      on turns command refusals on (experimental); anything else leaves them off. FM_AWAY_DENY
+                     and FM_AWAY_DEADLINE only count when it is on
   FM_AWAY_WORD       the away word (default "away")
   FM_AWAY_DENY       a Python regular expression that replaces the built-in list of refused commands. A pattern
                      that is not valid is not used: the built-in list stays on
@@ -571,15 +575,26 @@ def _view_refused(view):
     return False
 
 
+def _git_words(chunks):
+    return sum(1 for c in chunks if c == "git" or c.endswith("/git"))
+
+
 def _git_refused(command, views):
-    """Rule 3 on the quoted-span view (git -c user.name="A B" commit has commit as its subcommand). When a quote is
-    left open, on every view instead."""
-    quoted = _quote_view(command)
-    for v in ([quoted] if quoted is not None else views):
+    """Rule 3 on every quote-free view. The quoted-span view only clears a hit (git -c user.name="A B" commit has
+    commit as its subcommand): when it holds at least as many git words as the view that hit and each of them has one
+    of git's own subcommands. It can only lose git words, never gain them (bash -c 'git p' reads bash -c q there)."""
+    most = -1
+    for v in views:
         chunks = CHUNK.findall(v)
         if _git_unknown(chunks, [os.path.basename(c) for c in chunks]):
-            return True
-    return False
+            most = max(most, _git_words(chunks))
+    if most < 0:
+        return False
+    quoted = _quote_view(command)
+    if quoted is None:
+        return True
+    chunks = CHUNK.findall(quoted)
+    return _git_words(chunks) < most or _git_unknown(chunks, [os.path.basename(c) for c in chunks])
 
 
 def refused(command):
@@ -620,9 +635,25 @@ def safe_state_dir(create=False):
     return not (st.st_mode & (stat.S_IWGRP | stat.S_IWOTH))
 
 
-def marker_path(session_id):
+def marker_path(session_id, prefix="away-"):
     name = "".join(ch for ch in str(session_id or "") if ch.isalnum() or ch in "-_")[:80]
-    return os.path.join(STATE_DIR, "away-" + (name or "default"))
+    return os.path.join(STATE_DIR, prefix + (name or "default"))
+
+
+def note_path(session_id):
+    return marker_path(session_id, "awaynote-")  # the "guard is off" note was given in this away session
+
+
+def refusals_on():
+    """Refusals are experimental and off unless FM_AWAY_GUARD is on."""
+    return os.environ.get("FM_AWAY_GUARD", "").strip().lower() == "on"
+
+
+def _drop_note(session_id):
+    try:
+        os.remove(note_path(session_id))
+    except OSError:
+        pass
 
 
 def on_prompt(data):
@@ -639,6 +670,7 @@ def on_prompt(data):
             return 0
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
         os.close(os.open(marker, flags, 0o600))
+        _drop_note(data.get("session_id"))
         text = ("[frontier-mode] Away mode is on. Follow references/away-mode.md: build every unblocked item "
                 "on its own branch or worktree, never push, merge to a shared branch, deploy, migrate, change a "
                 "live setting or take an open decision. Refused actions go into the one waiting list. When the "
@@ -648,6 +680,7 @@ def on_prompt(data):
         return 0  # a finished background job is not the user coming back
     elif safe_state_dir() and os.path.lexists(marker):
         os.remove(marker)
+        _drop_note(data.get("session_id"))
     return 0
 
 
@@ -657,6 +690,17 @@ def on_bash(data):
         return 0
     marker = marker_path(data.get("session_id"))
     if not (safe_state_dir() and os.path.lexists(marker)):
+        return 0
+    if not refusals_on():
+        try:  # once per away session; O_EXCL keeps it once when commands run side by side
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            os.close(os.open(note_path(data.get("session_id")), flags, 0o600))
+        except OSError:
+            return 0
+        text = ("[frontier-mode] Away mode is on but the away guard is off (experimental, FM_AWAY_GUARD=on turns it "
+                "on): no command is refused. Outward actions (push, deploy, publish, release, merge, migrate, sends) "
+                "must wait for the user by references/away-mode.md.")
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": text}}))
         return 0
     # Away from here on: anything that breaks the check refuses, it never lets the command through.
     try:
@@ -693,8 +737,6 @@ def on_bash(data):
 
 
 def main():
-    if os.environ.get("FM_AWAY_GUARD", "1") == "0":
-        return 0
     data = json.loads(sys.stdin.read() or "{}")
     if not isinstance(data, dict):
         return 0

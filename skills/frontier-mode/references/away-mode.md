@@ -15,7 +15,12 @@ work an away run unless the user used the word. The away guard hook sets a marke
   mark anything verified live. The rule holds whatever the guard below lets through.
 - A refused action becomes a written command in the one waiting list, with one line on what it does.
 
-## The away guard: a tripwire, not a security boundary
+## The away guard: experimental, off by default, a tripwire and not a security boundary
+
+Command refusals are off unless the user sets `FM_AWAY_GUARD=on`. Off, the away word still turns away mode on, every
+command passes and the agent is told once per away session that outward actions (push, deploy, publish, release,
+merge, migrate, sends) wait for the user. The rules above hold either way. `FM_AWAY_DENY` and `FM_AWAY_DEADLINE` only
+count when the guard is on. Everything below describes the guard when it is on.
 
 The guard catches ACCIDENTAL outward actions (a push, deploy, publish, release, merge, migrate or gh write typed out of
 habit). It is not a sandbox: interpreters and scripts still run while away (`python3 x.py`, `node build.mjs`, a
@@ -25,7 +30,7 @@ refusals 28 were false (local work with an outward word in a path, a note, a gre
 true ones were pushes, `gh pr merge`, `npx wrangler deploy` and `wrangler delete`. It missed one live change that
 uses no outward word (a project script such as `npm run <script> -- on`).
 
-While away, the away guard hook reads the whole shell command once. It first removes quotes, backslashes, `$'...'`
+While away with the guard on, the away guard hook reads the whole shell command once. It first removes quotes, backslashes, `$'...'`
 escapes, invisible characters and capitals. It also reads the text with every backslash escape decoded, as printf and
 `echo -e` would. It refuses the command when any of these stands anywhere in the text:
 
