@@ -61,10 +61,11 @@ def test_away_guard_blocks_push_only_while_away():
     assert rc == 2 and "away" in err
     rc, _, _ = run_hook("away_guard.py", bash("npm test"), home=home)
     assert rc == 0
-    for safe in ("grep -r deploy .", "cat migrations/0001.sql", "echo release notes"):
+    for safe in ("cat migrations/0001.sql", "git status", "ls -la"):
         rc, _, _ = run_hook("away_guard.py", bash(safe), home=home)
         assert rc == 0, safe
-    for risky in ("cd app && git push", "npm publish", "npx wrangler deploy"):
+    # Since 0.6.0 a word anywhere refuses while away: grep -r deploy and echo release notes were allowed before.
+    for risky in ("cd app && git push", "npm publish", "npx wrangler deploy", "grep -r deploy .", "echo release notes"):
         rc, _, _ = run_hook("away_guard.py", bash(risky), home=home)
         assert rc == 2, risky
     run_hook("away_guard.py", prompt("I am back, what landed?"), home=home)
@@ -86,6 +87,8 @@ def test_away_guard_custom_word_pattern_and_off():
     assert rc == 0
 
 
+# Since 0.6.0 (round 3) the guard refuses any outward word anywhere while away, so the last lines of REFUSED were
+# allowed before: a word in a message, a file name, a comment or a here-document, and vercel or wrangler in any form.
 REFUSED = """git -C /x push origin main
 git --no-pager push
 FOO=1 git push
@@ -166,40 +169,40 @@ eas update --branch production
 vercel promote https://x.example
 vercel --scope team rollback
 echo "$(alembic upgrade head)"
-cat > notes.md <<'EOF'<NL>git push<NL>EOF""".split("\n")
-
-ALLOWED = """git log --grep push
-git merge-base main HEAD
-git -C /x status
-git commit -m "ready; git push comes later"
-git stash push
-grep -rn "git push" .
-echo "terraform apply"
+cat > notes.md <<'EOF'<NL>git push<NL>EOF
+alembic revision -m "upgrade the users table"
 cat deploy.sh
-python3 tests/test_deploy.py
+eas build --message "update the app"
+echo "terraform apply"
+git commit -m "ready; git push comes later"
+git log --grep push
+grep -rn "git push" .
 node scripts/release-check.js
+npm run build # then git push
+python3 tests/test_deploy.py
+supabase migration up --local
+vercel --version
+vercel logs
+wrangler d1 migrations apply DB --local
+wrangler d1 migrations list DB
+git commit -m "$(cat <<'EOF'<NL>Make the deploy notes shorter<NL><NL>Release notes for npm users; the push hook is just clearer.<NL>EOF<NL>)"
+cat > plan.md <<'EOF'<NL># How we release<NL>1. Run the tests<NL>2. Ask before the deploy<NL>EOF""".split("\n")
+
+ALLOWED = """git merge-base main HEAD
+git -C /x status
+git stash push
 terraform plan
 kubectl get pods
 docker build .
 gh pr view 5
-vercel --version
-vercel logs
 twine check dist/*
 python3 -m pytest tests
 python3 -m http.server
 alembic current
-alembic revision -m "upgrade the users table"
 uv run pytest
-wrangler d1 migrations list DB
-wrangler d1 migrations apply DB --local
 supabase migration new add_users
-supabase migration up --local
-eas build --message "update the app"
 npm test
-npm run build # then git push
 bash run_tests.sh
-git commit -m "$(cat <<'EOF'<NL>Make the deploy notes shorter<NL><NL>Release notes for npm users; the push hook is just clearer.<NL>EOF<NL>)"
-cat > plan.md <<'EOF'<NL># How we release<NL>1. Run the tests<NL>2. Ask before the deploy<NL>EOF
 echo "$(git log --oneline -1)" && git status
 for f in $(ls docs); do wc -l $f; done
 git commit -F message.txt

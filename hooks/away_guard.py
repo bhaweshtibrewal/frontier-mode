@@ -5,24 +5,25 @@ UserPromptSubmit: when the WHOLE message is the away word (default "away"), an a
 for this session and the agent is pointed at references/away-mode.md. The next message that is not
 the away word means the user is back: the marker is cleared.
 
-PreToolUse (Bash): while the marker is set, commands that push, merge, publish, deploy, release, migrate or
-apply are refused (exit 2), with a note to write the command into the user's waiting list instead. Every part of
-the command line is read: each line, each side of && ; |, $(...), bash -c "...", options before the word.
+PreToolUse (Bash): while the marker is set, a command that holds an outward word anywhere is refused (exit 2), with a
+note to write the command into the user's waiting list instead. Outside away mode the hook does nothing.
 
-Where a command holds $(...), backticks, a here-document or $'...', a second look takes the whole text without its quotes, so
-nothing hides in them. It can refuse a harmless text that only mentions such a command. The note then says how to go on.
-
-It is a seat belt against mistakes, not a wall against somebody who wants around it.
-gh commands that open, merge, close or comment on a pull request or issue, start a workflow, sync or delete a repo or
-set a secret are refused too. So is every gh api call that is not surely a read (a graphql query written out in the
-command, starting with query or {, without a mutation and without anything the shell fills in, is a read). A git alias
-is looked up in the repository the command uses (-C, --git-dir, --work-tree, -c and each cd target); when that can not
-be known, an unknown git subcommand is refused. An alias set in the same command (git -c alias.x=push, git config
-alias.x push, alias p='git push') counts. Wrappers (sudo, env, env -S, xargs, find -exec, watch,
-stdbuf, su -c, bash -c) and text piped into a shell are read too. What it does not see: a command in a variable or in
-encoded text, a shell alias or function defined earlier, a gh alias defined earlier, a script whose name does not say
-deploy, release, publish or migrate, other web requests (curl) and a tool it does not know. For those the rule in
-references/away-mode.md holds, not this guard.
+It is a seat belt against mistakes, not a wall against somebody who wants around it. It does not try to read the shell
+the way the shell does (every such reader differs from the shell somewhere). It reads the whole command text once:
+  1. Quotes, backslashes, $'...' escapes, invisible format characters, wide or styled letters and capitals are
+     normalised. The text is read three ways: with every $NAME, ${...}, $(...) and backtick part kept, deleted and
+     replaced by a space, and brace lists ({a,b}, {1..3}) are spelled out. Words are runs of a-z and 0-9.
+  2. Refused when any of these stands anywhere, also inside a message, a comment or a here-document:
+     push, publish, unpublish, deploy, release, merge, migrate, send-pack, http-push; vercel, wrangler, netlify;
+     gh with a pr, issue, workflow, run, repo, secret, variable, gist or label word that writes; gh api with a write
+     method or a field (-f, -F, --field, --raw-field, --input); graphql with mutation; terraform or tofu with apply or
+     destroy; pulumi up or destroy; kubectl, helm, twine, alembic, eas, supabase and hub with their writing words.
+  3. A git command whose subcommand is not one of git's own is refused, because a git alias can hide a push.
+  4. Two local forms do not count: "stash push" and "merge-base". Any other outward word still refuses.
+False positives are accepted while away: a commit message that says "push" is refused, the note says how to go on.
+What it does not see: a command built at run time from a variable or from encoded text, an alias or function defined
+earlier, a script whose name says nothing, other web requests (curl) and tools it does not know. For those the rule in
+references/away-mode.md holds. Real protection is branch protection and tokens without write rights.
 
 Environment:
   FM_AWAY_GUARD      set to 0 to turn the hook off
@@ -31,60 +32,46 @@ Environment:
                      that is not valid is not used: the built-in list stays on
   FM_STATE_DIR       folder for the marker (same default as the context guard)
 
-Each check has a budget (work, nesting, depth and time). A command that needs more, or that breaks the check, is refused
-while away: a hook that runs out of time would let the command run.
+The check is linear in the length of the command. A command longer than MAX_WORK characters, with more than
+MAX_WRAPPERS wrapper words or MAX_SHELLS shell words, or brace lists that spell out too much, is refused while away. So
+is a command whose check breaks: a hook that fails or runs out of time would let the command run.
 
-Standard library only. Bad input never blocks. When the state folder is unsafe the guard cannot be switched on, and it
-says so.
+Standard library only. Bad input never blocks outside away mode. When the state folder is unsafe the guard cannot be
+switched on, and it says so.
 """
 import json
 import os
 import re
-import shlex
-import subprocess
 import stat
 import sys
-import time
+import unicodedata
 
-WORDS = re.compile(r"\b(?:(?:un)?publish|deploy|release|migrate|db[\s:_-]push)\b", re.I)
-# Tools that publish or deploy: refused when one of WORDS stands anywhere behind them.
-TOOLS = set("npm pnpm yarn bun npx bunx cargo twine poetry uv gem gh wrangler vercel fly flyctl firebase netlify supabase "
-            "prisma alembic rails rake knex flyway drizzle-kit serverless sls sam cdk gcloud aws az heroku railway eas "
-            "fastlane make just mvn gradle gradlew manage.py artisan".split())
-# Tools whose first word decides.
-VERBS = {"git": {"push", "merge", "send-pack", "http-push"}, "hub": {"push", "merge", "pull-request", "release"}, "terraform": {"apply", "destroy"}, "tofu": {"apply", "destroy"},
-         "pulumi": {"up", "destroy"}, "docker": {"push"}, "docker-compose": {"push"}, "podman": {"push"}, "podman-compose": {"push"}, "gem": {"push"}, "drizzle-kit": {"push"},
-         "kubectl": {"apply", "create", "delete", "replace", "patch", "scale", "set", "edit", "rollout"},
-         "helm": {"install", "upgrade", "uninstall", "rollback"}}
-# Options that take the next word as their value, so that word is not the verb.
-TAKES_VALUE = {"git": {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"},
-               "hub": {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"},
-               "kubectl": {"-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server"},
-               "helm": {"-n", "--namespace", "--kube-context", "--kubeconfig"},
-               "docker": {"-H", "--host", "-c", "--context", "-l", "--log-level", "--config"}, "gh": {"-R", "--repo"},
-               "podman": {"-c", "--connection", "--log-level", "--url", "--identity", "--root", "--runroot", "--storage-driver",
-                          "--cgroup-manager", "--events-backend", "--module", "--ssh"},
-               "docker-compose": {"-f", "--file", "-p", "--project-name", "--env-file", "--profile", "--project-directory"},
-               "make": {"-C", "-f", "--directory", "--file", "--makefile"},
-               "alembic": {"-c", "--config", "-n", "--name", "-x"}, "wrangler": {"-c", "--config", "-e", "--env", "--cwd"},
-               "supabase": {"--workdir", "--profile"}, "vercel": {"-S", "--scope", "-t", "--token", "--cwd"}}
-# Tools of the list above that publish or migrate under a word of their own. It has to be the first word behind the tool.
-OWN_WORDS = {"twine": r"upload", "alembic": r"upgrade|downgrade", "wrangler": r"(?:d1 )?migrations? apply|rollback",
-             "supabase": r"migrations? (?:up|down)", "eas": r"submit|update", "vercel": r"promote|rollback"}
-SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
-RUNNERS = SHELLS | {"source", ".", "python", "python3", "node", "ruby", "perl", "php", "deno", "tsx", "ts-node"}
-WRAPPERS = {"sudo", "env", "command", "exec", "nohup", "time", "nice", "timeout", "gtimeout", "xargs", "caffeinate", "doas",
-            "then", "do", "else", "if", "elif", "while", "until", "!", "{", "npx", "bunx", "uvx", "pipx", "stdbuf", "watch",
-            "parallel", "flock", "ionice", "taskset", "setsid", "unbuffer", "chronic", "arch", "xcrun", "script",
-            "proxychains", "proxychains4", "torsocks", "su", "runuser"}
-# gh subcommands that push, merge, publish, change a live setting or speak to other people.
+MAX_WORK = 16000       # longest command checked, in characters
+MAX_WRAPPERS = 24      # sudo, env, nice, ssh, watch ... words in one command
+MAX_SHELLS = 6         # bash, sh, zsh ... words in one command (a deeper nesting is refused)
+MAX_VARIANTS = 64      # words one brace list may spell out
+
+OUTWARD = {"push", "publish", "unpublish", "deploy", "release", "merge", "migrate", "send-pack", "http-push"}
+OUTWARD_TOOLS = {"vercel", "wrangler", "netlify"}
+# (tools, words): refused when one of the tools and one of the words both stand anywhere in the command.
+PAIRS = [({"terraform", "tofu"}, {"apply", "destroy"}), ({"pulumi"}, {"up", "destroy"}),
+         ({"kubectl"}, {"apply", "create", "delete", "replace", "patch", "scale", "set", "edit", "rollout"}),
+         ({"helm"}, {"install", "upgrade", "uninstall", "rollback"}), ({"twine"}, {"upload"}),
+         ({"alembic"}, {"upgrade", "downgrade"}), ({"eas"}, {"submit", "update"}), ({"hub"}, {"pull-request"}),
+         ({"graphql"}, {"mutation"})]
+# gh group -> words that write. Refused when gh, the group and one of its words all stand in the command.
 GH_WRITES = {"pr": {"merge", "create", "new", "ready", "close", "reopen", "comment", "review", "edit"},
              "issue": {"create", "new", "comment", "close", "reopen", "edit", "delete", "transfer"},
              "workflow": {"run", "enable", "disable"}, "run": {"rerun", "cancel", "delete"},
              "repo": {"sync", "delete", "archive", "unarchive", "rename", "edit", "create", "new", "fork"},
              "secret": {"set", "delete", "remove"}, "variable": {"set", "delete", "remove"},
              "gist": {"create", "new", "edit", "delete"}, "label": {"create", "edit", "delete", "clone"}}
-# Git commands of its own: an alias can not take their names, so they are never looked up.
+WRITE_METHODS = {"post", "put", "patch", "delete"}
+WRAPPERS = set("sudo doas su runuser env nice nohup timeout gtimeout time command exec eval xargs watch parallel flock "
+               "script stdbuf ionice taskset setsid unbuffer chronic caffeinate arch xcrun proxychains proxychains4 "
+               "torsocks ssh npx bunx uvx pipx".split())
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
+# git's own commands: anything else after git may be an alias and is refused while away.
 GIT_OWN = set("status log diff add commit show branch checkout switch fetch pull rebase stash reset restore rev-parse worktree "
               "tag remote config init clone cherry-pick blame grep ls-files describe clean mv rm cherry rev-list merge-base "
               "show-ref for-each-ref submodule bisect reflog apply am format-patch gc notes revert shortlog help version "
@@ -95,526 +82,238 @@ GIT_OWN = set("status log diff add commit show branch checkout switch fetch pull
               "multi-pack-index name-rev pack-objects pack-refs patch-id prune prune-packed range-diff read-tree repack "
               "replace request-pull rerere show-branch show-index stage stripspace symbolic-ref unpack-file "
               "unpack-objects update-ref update-server-info var verify-commit verify-pack verify-tag whatchanged "
-              "write-tree".split())
-CWD = None  # the session's folder, set from the hook input, where git aliases are looked up
-SCRIPT = re.compile(r"(?:^|[-_.])(?:deploy|release|publish|migrate)(?:$|[-_.])", re.I)
-NOT_LIVE = re.compile(r"(?:^|[-_.])(?:test|tests|spec|check|dry|preview)(?:$|[-_.])", re.I)
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
-# Wrappers that hand a text to a shell: watch 'git push', parallel, flock -c, script -qc, su --command=.
-SHELL_STRING = {"watch", "parallel", "flock", "script", "su", "runuser"}
-PARALLEL_SEPS = {":::", "::::", ":::+", "::::+"}
-# Marks a $ that the shell expands (outside single quotes), so a value like "$Q" is never read as literal text.
-EXP = "\x00"
-# One check may do this much work and no more. More than that is refused, never let through (a hook that runs out of
-# time lets the command run).
-MAX_WORK = 20000
-MAX_NEST = 150
-MAX_DEPTH = 6
-MAX_LOOKUPS = 40
-DEADLINE_SECONDS = 4.0
-RUN = {}
+              "write-tree lfs".split())
+GIT_VALUE = {"-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"}  # -C is -c after lowercasing
+SEPARATORS = set(";&|()<>`\n")
+# Simple expansions, none nested: each pattern stops at its own closing mark, so the search stays linear.
+EXPANSION = re.compile(r"\$\{[^{}]*\}|\$\([^()]*\)|`[^`]*`|\$[a-z_][a-z0-9_]*|\$[0-9@*#?$!_-]")
+BRACE = re.compile(r"\{([^{}\s]*)\}")
+CHUNK = re.compile(r"[;&|()<>`\n]|[^\s;&|()<>`]+")
+WORD = re.compile(r"[a-z0-9]+")
+LOCAL_FORMS = re.compile(r"merge-base|(?<![a-z0-9])stash[ \t]+push(?![a-z0-9])")
+ESCAPES = {"a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 
 
 class TooMuch(Exception):
-    """The check needs more work than it may do. The command is refused."""
+    """The command is too long or too deep to check. It is refused."""
 
 
-def _step():
-    RUN["work"] = RUN.get("work", 0) + 1
-    if RUN["work"] > MAX_WORK or time.monotonic() > RUN.get("deadline", float("inf")):
-        raise TooMuch()
+def _ansi_escape(text, i):
+    """Decode one escape of $'...' starting after the backslash at text[i]. Returns (character, next index)."""
+    c = text[i] if i < len(text) else ""
+    if c in ESCAPES:
+        return ESCAPES[c], i + 1
+    for lead, size, base in (("x", 2, 16), ("u", 4, 16), ("U", 8, 16)):
+        if c == lead:
+            j = i + 1
+            while j < len(text) and j < i + 1 + size and text[j] in "0123456789abcdefABCDEF":
+                j += 1
+            if j == i + 1:
+                return "\\" + c, i + 1
+            code = int(text[i + 1:j], base)
+            return (chr(code) if code < 0x110000 else ""), j
+    if c in "01234567":
+        j = i
+        while j < len(text) and j < i + 3 and text[j] in "01234567":
+            j += 1
+        return chr(int(text[i:j], 8) & 0xFF), j
+    if c == "c" and i + 1 < len(text):
+        return chr(ord(text[i + 1]) & 0x1F), i + 2
+    return c, i + 1
 
 
-def drop_texts(command):
-    """The command without the text of its here-documents, unless a shell reads that text."""
-    out, waiting = [], None
-    for line in command.replace("\\\n", " ").split("\n"):
-        if waiting:
-            if line.strip() == waiting[0]:
-                waiting = None
-            elif waiting[1]:
-                out.append(line)
-            continue
-        out.append(line)
-        m = HEREDOC.search(line)
-        if m:
-            waiting = (m.group(2), re.search(r"\b(?:%s|ssh)\b" % "|".join(SHELLS), line) is not None)
-    return "\n".join(out)
-
-
-def segments(command):
-    """The parts of a command line that each start a program. Quoted text stays in its part."""
-    parts, cur, quote, i = [], "", "", 0
-    while i < len(command):
+def _quote_pass(command):
+    """One pass of the shell's quote removal: quotes and backslashes dropped, $'...' escapes decoded."""
+    out, quote, i, n = [], "", 0, len(command)
+    while i < n:
         c = command[i]
-        if c == "\\" and quote != "'":
-            cur += command[i:i + 2]
-            i += 2
-            continue
-        if quote != "'" and (c == "`" or command.startswith("$(", i)):
-            parts.append(cur + quote)
-            cur, i = "", i + (1 if c == "`" else 2)
-            continue
-        if quote:
-            quote = "" if c == quote else quote
-            cur += c
-        elif c in "'\"":
-            quote = c
-            cur += c
-        elif c in ";&|\n()":
-            parts.append(cur)
-            cur = ""
-        elif c == "#" and (not cur or cur[-1].isspace()):
-            end = command.find("\n", i)
-            i = len(command) if end < 0 else end
-            continue
-        else:
-            cur += c
-        i += 1
-    return [p for p in parts + [cur] if p.strip()]
-
-
-def _mark(part):
-    """The text with EXP before every $ the shell would expand."""
-    out, quote, i = [], "", 0
-    while i < len(part):
-        c = part[i]
-        if c == "\\" and quote != "'":
-            out.append(part[i:i + 2])
-            i += 2
-            continue
-        if quote:
-            if c == quote:
+        if quote == "'":
+            if c == "'":
                 quote = ""
-            elif c == "$" and quote == '"':
-                out.append(EXP)
+            else:
+                out.append(c)
+            i += 1
+        elif quote == "$'":
+            if c == "'":
+                quote = ""
+                i += 1
+            elif c == "\\":
+                ch, i = _ansi_escape(command, i + 1)
+                out.append(ch)
+            else:
+                out.append(c)
+                i += 1
+        elif c == "\\":
+            if i + 1 < n and command[i + 1] != "\n":
+                out.append(command[i + 1])
+            i += 2
+        elif quote == '"':
+            if c == '"':
+                quote = ""
+            else:
+                out.append(c)
+            i += 1
+        elif c == "$" and command.startswith("$'", i):
+            quote, i = "$'", i + 2
+        elif c == "$" and command.startswith('$"', i):
+            quote, i = '"', i + 2
         elif c in "'\"":
-            quote = c
-        elif c == "$":
-            out.append(EXP)
-        out.append(c)
-        i += 1
+            quote, i = c, i + 1
+        else:
+            out.append(c)
+            i += 1
     return "".join(out)
 
 
-def words_of(part):
-    part = _mark(part)
-    try:
-        return shlex.split(part)
-    except ValueError:
-        return part.replace('"', " ").replace("'", " ").split()
+def _plain(text):
+    """Format characters (zero-width and the like) dropped, then NFKC (wide and styled letters become plain)."""
+    text = unicodedata.normalize("NFKC", "".join(ch for ch in text if unicodedata.category(ch) != "Cf"))
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
 
 
-def verb(tool, args):
-    """The words behind a tool without its leading options."""
-    i = 0
-    while i < len(args) and (args[i].startswith("-") or args[i].isdigit()):  # a number belongs to an option: make -j 4 deploy
-        i += 2 if args[i] in TAKES_VALUE.get(tool, ()) else 1
-    return args[i:]
+def normalise(command):
+    """The whole command as plain lower-case text. Quote removal runs again for each level a nested shell would
+    read (bash -c "bash -c \\"..\\""), then every quote and backslash still left is dropped."""
+    if len(command) > MAX_WORK:
+        raise TooMuch()
+    text = _plain(command)
+    for _ in range(MAX_SHELLS + 2):
+        new = _quote_pass(text)
+        if new == text:
+            break
+        text = new
+    text = text.replace("'", "").replace('"', "").replace("\\", "")
+    return _plain(text).lower()
 
 
-def own_word(tool, args):
-    said = " ".join(w for w in verb(tool, args) if not w.startswith("-"))
-    return tool in OWN_WORDS and "--local" not in args and re.match(r"(?:%s)\b" % OWN_WORDS[tool], said, re.I) is not None
+def _strip_expansions(text, repl):
+    """Simple expansions deleted (repl "") or spaced out (repl " "). A few passes reach nested ones."""
+    for _ in range(8):
+        new = EXPANSION.sub(repl, text)
+        if new == text:
+            break
+        text = new
+    return text
 
 
-# English words too, so inside a sentence they say nothing. At the start of a part they still count.
-COMMON_WORDS = {"make", "just", "gem", "bun", "fly", "sam", "rails", "source", ".", "command", "exec", "time", "nice", "then", "do",
-                "else", "if", "elif", "while", "until", "!", "{", "eval", "env"}
+def _spell_braces(text):
+    """Every chunk with a brace list ({a,b} or {1..3}) followed by each word it spells out."""
+    budget = [MAX_WORK * 4]
 
-
-# Shell text that can carry a command inside quotes or move the quotes themselves.
-CAN_HIDE = re.compile(r"\$\(|`|<<|[<>]\(|\$['\"{]|\|\s*(?:\S*/)?(?:sudo\s+)?(?:%s|xargs|parallel|eval|source)\b"
-                      % "|".join(SHELLS))
-
-
-def mentioned(command):
-    """True when a guarded command stands anywhere in the text, also inside quotes, here-documents and $(...)."""
-    text = re.sub(r"\$(?=[\"'])|\$\{\w*\}", "", command.replace("\\\n", " "))  # $'git' and ${X}git are git
-    text = re.sub(r"[\"'\\]", "", text)
-    known = TOOLS | set(VERBS) | RUNNERS | WRAPPERS | {"eval", "ssh"}
-    for part in re.split(r"[\n;&|()`{}<>]+", text):
-        _step()
-        words = part.split()
-        while words and re.match(r"^[A-Za-z_]\w*\+?=", words[0]):
-            words = words[1:]
-        for i, w in enumerate(words):
-            tool = os.path.basename(w).lower()
-            if i == 0 and tool in ("make", "just"):  # "Make the deploy notes shorter" is a sentence, "make deploy" is not
-                if WORDS.search(" ".join(verb(tool, words[1:])[:1])):
-                    return True
-            elif i == 0:
-                if (tool in known or "/" in w) and _refused_part(words, 0):
-                    return True
-            elif tool in COMMON_WORDS or tool not in known:
-                continue
-            elif tool in TOOLS and tool not in VERBS and tool != "gh":
-                if WORDS.search(" ".join(verb(tool, words[i + 1:])[:2])) or own_word(tool, words[i + 1:]):
-                    return True
-            elif tool in VERBS or tool == "gh":
-                if _refused_part(words[i:], 0):
-                    return True
-    return False
-
-
-def refused(command, depth=0):
-    """True when one part of the command line changes something shared or live. A check that needs more work than
-    MAX_WORK, nests deeper than MAX_DEPTH or runs past its deadline refuses (TooMuch at the top)."""
-    if depth == 0 or not RUN:
-        _begin(command)
-    if depth == 0:
-        if CAN_HIDE.search(command) and mentioned(command):
-            return True
-    if depth > MAX_DEPTH:
-        return True  # nested deeper than any real command: refused, never let through
-    key = ("t", command, depth)
-    if key not in RUN["memo"]:
-        _step()
-        RUN["memo"][key] = any(_refused_part(words_of(part), depth) for part in segments(drop_texts(command)))
-    return RUN["memo"][key]
-
-
-def _begin(command):
-    """A fresh budget, memo and folder list for one check."""
-    RUN.clear()
-    RUN.update(work=0, nest=0, memo={}, lookups={}, defined={}, deadline=time.monotonic() + DEADLINE_SECONDS,
-               subst=re.search(r"\$\(|`", command) is not None, dirs=_cd_dirs(command))
-
-
-def _refused_part(words, depth):
-    if not RUN:
-        _begin(" ".join(words))
-    _step()
-    key = ("w", tuple(words), depth)
-    memo = RUN["memo"]
-    if key in memo:
-        return memo[key]
-    RUN["nest"] = RUN.get("nest", 0) + 1
-    try:
-        if RUN["nest"] > MAX_NEST:
-            raise TooMuch()
-        memo[key] = _refused_words(words, depth)
-    finally:
-        RUN["nest"] -= 1
-    return memo[key]
-
-
-def _cd_dirs(command):
-    """Every folder the command may run git in: the session's folder and each cd or pushd target. None when a
-    target can not be known from the text (a variable, cd -, env -C): then a git alias can not be looked up."""
-    base = CWD if CWD and os.path.isdir(CWD) else os.getcwd()
-    dirs = [base]
-    if re.search(r"(?:^|[\s;&|(])(?:env\b[^;&|\n]*\s(?:-C|--chdir)|-execdir\b)", command):
-        return None
-    for m in re.finditer(r"(?:^|[\s;&|(){}`])(?:cd|pushd)(?:[ \t]+([^\s;&|()]+))?", command):
-        target = (m.group(1) or "~").strip("'\"")
-        if re.search(r"[$`*?\\]", target) or target.startswith("-") or len(dirs) > 8:
-            return None
-        target = os.path.expanduser(target)
-        dirs += [target] if os.path.isabs(target) else [os.path.join(d, target) for d in dirs]
-    return list(dict.fromkeys(os.path.normpath(d) for d in dirs))
-
-
-def _shell_strings(args):
-    """The texts a shell-string wrapper hands to a shell: each argument with a space, -c TEXT, -qcTEXT, --command=TEXT."""
-    out = []
-    for i, w in enumerate(args):
-        nxt = args[i + 1] if i + 1 < len(args) else ""
-        if w.startswith("--command="):
-            out.append(w.split("=", 1)[1])
-        elif w == "--command":
-            out.append(nxt)
-        elif re.match(r"^-[A-Za-z]*c", w):
-            rest = w[w.index("c") + 1:]
-            out.append(rest or nxt)
-        if re.search(r"\s", w):
-            out.append(w)
-    return [t for t in out if t.strip()]
-
-
-def _refused_words(words, depth):
-    assigns = []
-    while words and re.match(r"^[A-Za-z_]\w*\+?=", words[0]):
-        assigns.append(words[0])
-        words = words[1:]
-    if not words:
-        return False
-    tool, args = os.path.basename(words[0]).lower(), words[1:]
-    tail = " ".join(args)
-    if tool in TOOLS and (WORDS.search(tail) or own_word(tool, args)):
-        return True
-    if re.match(r"python[\d.]*$", tool):  # python3 -I -m twine upload is twine upload
-        lead = next((i for i, w in enumerate(args) if w == "-m" or not w.startswith("-")), len(args))
-        if args[lead:lead + 1] == ["-m"]:
-            return _refused_part(args[lead + 1:], depth)
-    if tool in WRAPPERS:
-        if tool in SHELL_STRING:  # watch 'git push', su -c 'git push', script -qc 'git push', flock x -c 'git push'
-            if any(refused(t, depth + 1) for t in _shell_strings(args)):
-                return True
-            if tool == "parallel":  # parallel git ::: push runs git push
-                args = [w for w in args if w not in PARALLEL_SEPS]
-            if refused(" ".join(shlex.quote(w) for w in args), depth + 1):
-                return True
-        if tool == "env":  # env -S 'git push' splits its text into a command
-            for i, w in enumerate(args):
-                text = args[i + 1] if w in ("-S", "--split-string") and i + 1 < len(args) else (
-                    w.split("=", 1)[1] if w.startswith("--split-string=") else w[2:] if w.startswith("-S") else "")
-                if text and refused(text, depth + 1):
-                    return True
-        known = TOOLS | set(VERBS) | RUNNERS | WRAPPERS | {"eval", "ssh"}
-        # Every place a program can start: sudo -u git git push starts at the second git. The first start that is a
-        # wrapper itself scans everything behind it, so the scan stops there (linear, not exponential).
-        for i, w in enumerate(args):
-            name = os.path.basename(w).lower()
-            if name in known or SCRIPT.search(name):
-                if _refused_part(args[i:], depth):
-                    return True
-                if name in WRAPPERS:
-                    return False
-        return False
-    if tool == "find":  # find . -exec git push \;
-        for i, w in enumerate(args):
-            if w in ("-exec", "-execdir", "-ok", "-okdir"):
-                end = next((j for j in range(i + 1, len(args)) if args[j] in (";", "+")), len(args))
-                if _refused_part(args[i + 1:end], depth):
-                    return True
-        return False
-    if tool == "alias":  # alias p='git push'; p
-        return any(refused(w.split("=", 1)[1], depth + 1) for w in args if "=" in w)
-    if tool == "eval":
-        return refused(tail, depth + 1)
-    if tool == "ssh":
-        return any(refused(" ".join(args[i:]), depth + 1) for i in range(1, len(args)))
-    if tool in ("docker", "podman") and _container_push(tool, args):
-        return True
-    rest = verb(tool, args)
-    first = rest[0].lower() if rest else ""
-    if first in VERBS.get(tool, ()):
-        return True
-    if tool in ("git", "hub") and _git_alias_refused(tool, args, rest, depth, assigns):
-        return True
-    if tool in ("uv", "poetry") and first == "run":
-        return _refused_part(verb(tool, rest[1:]), depth)
-    if tool == "git" and first in ("subtree", "lfs") and rest[1:2] == ["push"]:
-        return True
-    if tool in ("docker-compose", "podman-compose") and "push" in args:
-        return True  # options that take a value are many, so push anywhere behind the tool counts
-    if tool in ("docker", "podman") and first == "compose" and "push" in rest:
-        return True
-    if tool == "gh" and first == "api":
-        return _gh_api_write(rest[1:])
-    if tool == "gh" and first == "alias" and rest[1:2] == ["set"]:  # gh alias set m 'pr merge'
-        said = [w for w in verb("gh", rest[2:]) if not w.startswith("-")]
-        body = said[1] if len(said) > 1 else ""
-        return refused(body[1:] if body.startswith("!") else "gh " + body, depth + 1) if body else False
-    if tool == "gh" and first in GH_WRITES:
-        sub = verb("gh", rest[1:])  # gh pr -R a/b merge 5
-        return bool(sub) and sub[0].lower() in GH_WRITES[first]  # a pull request or comment speaks to other people
-    if tool == "vercel" and ("--prod" in args or not set(args) & {"--version", "-v", "--help", "-h"} and (
-            not rest or rest[0] == "." or "/" in rest[0])):
-        return True  # vercel and vercel ./app deploy
-    if tool in ("npm", "pnpm", "yarn", "bun") and first in ("exec", "dlx", "x"):
-        return _refused_part(["npx"] + rest[1:], depth)
-    if tool in RUNNERS:
-        if tool in SHELLS:
-            lead, start = 0, None
-            while lead < len(args) and args[lead].startswith(("-", "+")) and args[lead] not in ("--", "-", "+"):
-                w = args[lead]
-                if w.startswith("--"):  # --rcfile file, fish --command 'git push', --command='git push'
-                    if w.startswith("--command") and start is None:
-                        start = lead + (0 if "=" in w else 1)
-                    lead += 2 if w in ("--rcfile", "--init-file", "--command") else 1
+    def spell(chunk):
+        words = [chunk]
+        for _ in range(8):
+            done = True
+            nxt = []
+            for w in words:
+                m = next((m for m in BRACE.finditer(w) if "," in m.group(1) or ".." in m.group(1)), None)
+                if not m:
+                    nxt.append(w)
                     continue
-                if w[0] == "-" and "c" in w[1:] and start is None:
-                    start = lead + 1
-                lead += 1 + w[1:].count("o") + w[1:].count("O")  # -euo pipefail: each o or O takes the next word
-            if start is not None:  # bash -c -- 'git push', bash -ce 'git push', bash -euo pipefail -c 'git push'
-                texts = [w.split("=", 1)[1] if w.startswith("--command=") else w for w in args[start:] if w != "--"]
-                if any(refused(t, depth + 1) for t in texts):
+                done = False
+                inner = m.group(1)
+                if "," in inner:
+                    items = inner.split(",")
+                else:
+                    a, _, b = inner.partition("..")
+                    b = b.split("..")[0]
+                    if a.isdigit() and b.isdigit() and abs(int(a) - int(b)) < MAX_VARIANTS:
+                        step = 1 if int(b) >= int(a) else -1
+                        items = [str(k) for k in range(int(a), int(b) + step, step)]
+                    elif len(a) == 1 and len(b) == 1:
+                        step = 1 if ord(b) >= ord(a) else -1
+                        items = [chr(k) for k in range(ord(a), ord(b) + step, step)]
+                    else:
+                        items = [inner]
+                for item in items:
+                    nxt.append(w[:m.start()] + item + w[m.end():])
+                if len(nxt) > MAX_VARIANTS:
+                    raise TooMuch()
+            words = nxt
+            if done:
+                break
+        budget[0] -= sum(len(w) + 1 for w in words)
+        if budget[0] < 0:
+            raise TooMuch()
+        return " ".join(words) if len(words) > 1 else chunk
+
+    return "".join(spell(c) if "{" in c else c for c in re.split(r"(\s+)", text))
+
+
+def _views(text):
+    """The three readings of the normalised text (kept, deleted, spaced), brace lists spelled out in each."""
+    views = []
+    for v in (text, _strip_expansions(text, ""), _strip_expansions(text, " ")):
+        views.append(v)
+        if "{" in v:
+            views.append(_spell_braces(v))
+    return views
+
+
+def _gh_api_writes(chunks):
+    """True when a gh api option asks for a write: a field, an input file or a method other than GET."""
+    for k, c in enumerate(chunks):
+        if c.startswith(("--field", "--raw-field", "--input")):
+            return True
+        if c == "--method" or c.startswith("--method="):
+            value = c[9:] if "=" in c else (chunks[k + 1] if k + 1 < len(chunks) else "")
+            if value != "get":
+                return True
+        elif c.startswith("-") and not c.startswith("--"):
+            for j, ch in enumerate(c[1:], 1):  # a cluster like -ixpost or -fbase=main
+                if ch == "f":
                     return True
-        if first == "manage.py" or first.endswith("/manage.py"):
-            return WORDS.search(tail) is not None
-        if first == "artisan":
-            return WORDS.search(tail) is not None
-        return _live_script(rest[0]) if rest else False
-    return _live_script(words[0])
-
-
-GH_API_VALUE = {"--method", "--field", "--raw-field", "--input", "--header", "--jq", "--template", "--hostname", "--cache",
-                "--preview"}
-GH_API_SHORT_VALUE = set("XfFHqtp")
-
-
-def _gh_api_write(args):
-    """Every gh api call that is not surely a read, while away. Reads: GET or HEAD, or no method and no body.
-    A graphql query is a read when its text is in the command and holds no mutation. Options are read the way gh
-    reads them: -X=POST, -XPOST, -iXPOST, -fbase=main."""
-    method, values, body, endpoint, i = "", [], False, "", 0
-    while i < len(args):
-        w = args[i]
-        name, value = w, None
-        if w.startswith("--"):
-            name, _, value = w.partition("=") if "=" in w else (w, "", None)
-            if name in GH_API_VALUE and value is None:
-                value, i = (args[i + 1] if i + 1 < len(args) else ""), i + 1
-        elif w.startswith("-") and len(w) > 1:
-            name = ""
-            for k, ch in enumerate(w[1:], 1):
-                if ch in GH_API_SHORT_VALUE:
-                    name, value = "-" + ch, w[k + 1:]
-                    value = value[1:] if value.startswith("=") else value
-                    if not value and k + 1 == len(w):
-                        value, i = (args[i + 1] if i + 1 < len(args) else ""), i + 1
+                if ch == "x":
+                    value = c[j + 1:].lstrip("=") or (chunks[k + 1] if k + 1 < len(chunks) else "")
+                    if value != "get":
+                        return True
                     break
-        elif not endpoint:
-            endpoint = w
-        if name in ("-X", "--method"):
-            method = (value or "").strip().upper()
-        elif name in ("-f", "-F", "--field", "--raw-field"):
-            values.append((name, value or ""))
-            body = True
-        elif name == "--input":
-            values.append((name, "@" + (value or "")))
-            body = True
-        i += 1
-    if method in ("GET", "HEAD") or (not method and not body):
-        return False
-    if endpoint.strip("/") == "graphql" and method in ("", "POST"):
-        return not _literal_query(values)
-    return True
-
-
-def _literal_query(values):
-    """A graphql call is a read only when its query is literal text in the command: it starts with query or {, holds
-    no mutation and nothing the shell fills in ($ outside single quotes, $(...) or backticks). No query, an empty one or
-    one read from a file (-F query=@file, --input) is not."""
-    if RUN.get("subst") or any(n == "--input" or (n in ("-F", "--field") and "@" in v) for n, v in values):
-        return False
-    queries = [v.split("=", 1)[1] for n, v in values if v.split("=", 1)[0] == "query" and "=" in v]
-    if not queries:
-        return False
-    for q in queries:
-        text = q.strip()
-        if not text or not (text.startswith("{") or re.match(r"query\b", text)):
-            return False
-        if "mutation" in text.lower() or EXP in text or "`" in text:
-            return False
-    return True
-
-
-DOCKER_BOOL = {"-D", "--debug", "--tls", "--tlsverify", "-v", "--version", "--help"}
-
-
-def _container_push(tool, args):
-    """docker and podman push. Their global options are many and change, so an option this list does not know may
-    take the next word as its value: push right behind it, or behind its possible value, is refused."""
-    takes, i = TAKES_VALUE.get(tool, set()), 0
-    while i < len(args):
-        w = args[i]
-        if not w.startswith("-"):
-            return w.lower() == "push"
-        if w in takes:
-            i += 2
-        elif "=" in w or w in DOCKER_BOOL:
-            i += 1
-        else:  # unknown: the next word is the verb or this option's value
-            i += 1
-            if i < len(args) and not args[i].startswith("-"):
-                if args[i].lower() == "push":
-                    return True
-                i += 1
+                if not ch.isalpha():
+                    break
     return False
 
 
-GIT_PASS = {"-C", "--git-dir", "--work-tree", "-c"}
-UNRESOLVED = object()
-
-
-def _git_alias(tool, name, args, assigns):
-    """The text of a git alias, looked up in the same repository and config the command uses: its -C, --git-dir,
-    --work-tree and -c alias./include. options, in the session's folder and in each folder the command cds to.
-    "" when there is no such alias. UNRESOLVED when it can not be known: an environment setting that changes git's
-    config or repository, --config-env, a value the shell fills in, a folder that is not known, a lookup that fails or
-    runs out of time. An alias set earlier in the same command (git config alias.p push) counts."""
-    if tool != "git" or not re.match(r"^[A-Za-z0-9][\w.-]*$", name) or name in GIT_OWN:
-        return ""
-    if name.lower() in RUN.get("defined", {}):
-        return RUN["defined"][name.lower()]
-    if any(a.startswith("GIT_") for a in assigns) or RUN.get("dirs") is None:
-        return UNRESOLVED
-    opts, i = [], 0
-    while i < len(args) and args[i].startswith("-"):
-        w, nxt = args[i], args[i + 1] if i + 1 < len(args) else ""
-        flag, _, attached = w.partition("=")
-        if flag == "--config-env" or EXP in w or (w in GIT_PASS and EXP in nxt):
-            return UNRESOLVED
-        if w in GIT_PASS:
-            if w != "-c" or re.match(r"(?:alias|include|includeif)\.", nxt, re.I):
-                opts += [w, nxt]
-            i += 2
+def _git_unknown(chunks):
+    """True when a git command's subcommand is not one of git's own (it may be an alias of push)."""
+    for i, c in enumerate(chunks):
+        if c != "git" and not c.endswith("/git"):
             continue
-        if flag in ("--git-dir", "--work-tree") and attached:
-            opts.append(w)
-        i += 2 if w in TAKES_VALUE["git"] else 1
-    found = ""
-    for folder in RUN["dirs"]:
-        key = (folder, tuple(opts), name)
-        if key not in RUN["lookups"]:
-            left = RUN["deadline"] - time.monotonic()
-            if len(RUN["lookups"]) >= MAX_LOOKUPS or left <= 0.2 or not os.path.isdir(folder):
-                return UNRESOLVED
-            try:
-                out = subprocess.run(["git"] + opts + ["config", "--get", "alias." + name], capture_output=True,
-                                     text=True, timeout=min(3.0, left - 0.1), cwd=folder, stdin=subprocess.DEVNULL)
-                RUN["lookups"][key] = out.stdout.strip() if out.returncode == 0 else (
-                    "" if out.returncode == 1 else UNRESOLVED)
-            except (OSError, ValueError, subprocess.SubprocessError):
-                RUN["lookups"][key] = UNRESOLVED
-        value = RUN["lookups"][key]
-        if value is UNRESOLVED:
-            return UNRESOLVED
-        found = found or value
-    return found
+        j = i + 1
+        while j < len(chunks) and chunks[j] not in SEPARATORS and chunks[j].startswith("-"):
+            j += 2 if chunks[j] in GIT_VALUE else 1
+        if j < len(chunks) and chunks[j] not in SEPARATORS and chunks[j] not in GIT_OWN:
+            return True
+    return False
 
 
-def _alias_refused(body, tail, depth):
-    rest = " ".join(shlex.quote(w) for w in tail)
-    if body.startswith("!"):  # a shell alias: !git push, and !git with the words behind it (git p push)
-        return refused(body[1:] + " " + rest, depth + 1)
-    return refused("git " + body + " " + rest, depth + 1)
-
-
-def _git_alias_refused(tool, args, rest, depth, assigns=()):
-    """git -c alias.p=push p, git config alias.p push, and an alias already in the git config."""
-    first = rest[0] if rest else ""
-    i = 0
-    while i < len(args) - 1:
-        if args[i] == "-c" and args[i + 1].lower().startswith("alias.") and "=" in args[i + 1]:
-            name, body = args[i + 1][6:].split("=", 1)
-            tail = rest[1:] if first.lower() == name.lower() else []
-            if _alias_refused(body, tail, depth):
-                return True
-        i += 1
-    if first == "config":
-        said = [w for w in rest[1:] if not w.startswith("-")]
-        said = said[1:] if said[:1] == ["set"] else said  # git config set alias.p push
-        if said and said[0].lower().startswith("alias.") and len(said) > 1:
-            RUN.setdefault("defined", {})[said[0][6:].lower()] = said[1]
-            if _alias_refused(said[1], [], depth):
-                return True
-    if not first:
-        return False
-    if depth > 3:  # an alias inside an alias inside an alias: refused unless git itself owns the word
-        return tool == "git" and first not in GIT_OWN and re.match(r"^[A-Za-z0-9][\w.-]*$", first) is not None
-    body = _git_alias(tool, first, args[:len(args) - len(rest)], assigns)
-    if body is UNRESOLVED:
+def _view_refused(view):
+    chunks = CHUNK.findall(view)
+    names = [os.path.basename(c) for c in chunks]
+    if sum(1 for c in names if c in WRAPPERS) > MAX_WRAPPERS or sum(1 for c in names if c in SHELLS) > MAX_SHELLS:
+        raise TooMuch()
+    tokens = WORD.findall(view)
+    words = set(tokens) | {a + "-" + b for a, b in zip(tokens, tokens[1:])}
+    rest = WORD.findall(LOCAL_FORMS.sub(" ", view))  # the two local forms do not count, every other word does
+    if (set(rest) | {a + "-" + b for a, b in zip(rest, rest[1:])}) & OUTWARD:
         return True
-    return bool(body) and _alias_refused(body, rest[1:], depth)
+    if words & OUTWARD_TOOLS:
+        return True
+    if any(words & tools and words & verbs for tools, verbs in PAIRS):
+        return True
+    if "supabase" in words and words & {"migration", "migrations"} and words & {"up", "down"}:
+        return True
+    if "gh" in words:
+        if any(group in words and words & verbs for group, verbs in GH_WRITES.items()):
+            return True
+        if "api" in words and (words & WRITE_METHODS or _gh_api_writes(chunks)):
+            return True
+    return _git_unknown(chunks)
 
 
-def _live_script(path):
-    name = os.path.basename(path)
-    return bool(SCRIPT.search(name)) and not NOT_LIVE.search(name)
+def refused(command):
+    """True when the command holds an outward word or a git subcommand that is not git's own. Raises TooMuch when the
+    command is too long or too deep to check: the caller refuses then."""
+    return any(_view_refused(v) for v in _views(normalise(command)))
 
 
 def _state_dir():
@@ -678,40 +377,40 @@ def on_prompt(data):
     return 0
 
 
+
 def on_bash(data):
     if data.get("tool_name") != "Bash":
         return 0
     marker = marker_path(data.get("session_id"))
     if not (safe_state_dir() and os.path.lexists(marker)):
         return 0
-    global CWD
-    CWD = data.get("cwd") if isinstance(data.get("cwd"), str) else None
-    args = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
-    command = args.get("command")
-    if not isinstance(command, str):
-        return 0
-    own = os.environ.get("FM_AWAY_DENY", "")
+    # Away from here on: anything that breaks the check refuses, it never lets the command through.
     try:
-        deny = re.compile(own, re.I) if own else None
-    except re.error:
-        deny = None
-    if deny:
-        hit = deny.search(command) is not None
-    else:
+        args = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
+        command = args.get("command")
+        if not isinstance(command, str):
+            return 0
+        own = os.environ.get("FM_AWAY_DENY", "")
         try:
-            hit = refused(command)
-        except TooMuch:
-            sys.stderr.write("[frontier-mode away guard] Refused while the user is away: this command is too complex to "
-                             "check in time. Split it into smaller commands, or add it to the waiting list for the user.\n")
-            return 2
-        except Exception:  # a check that breaks refuses while away, it never lets the command through
-            sys.stderr.write("[frontier-mode away guard] Refused while the user is away: the check could not read this "
-                             "command. Split it into smaller commands, or add it to the waiting list for the user.\n")
-            return 2
+            deny = re.compile(own, re.I) if own else None
+        except re.error:
+            deny = None
+        hit = deny.search(command[:MAX_WORK]) is not None if deny else refused(command)
+    except TooMuch:
+        sys.stderr.write("[frontier-mode away guard] Refused while the user is away: this command is too long or too "
+                         "deeply nested to check. Split it into smaller commands, or add it to the waiting list for "
+                         "the user.\n")
+        return 2
+    except Exception:
+        sys.stderr.write("[frontier-mode away guard] Refused while the user is away: the check could not read this "
+                         "command. Split it into smaller commands, or add it to the waiting list for the user.\n")
+        return 2
     if hit:
-        sys.stderr.write("[frontier-mode away guard] Refused while the user is away: this command changes "
-                         "something shared or live. Add it to the waiting list for the user instead. If the command only "
-                         "mentions it in a text, write that text with the file tool (git commit -F file) and run it again.\n")
+        sys.stderr.write("[frontier-mode away guard] Refused while the user is away: this command holds a word that "
+                         "pushes, merges, publishes, deploys or changes something shared or live, or a git subcommand "
+                         "that may be an alias. Add it to the waiting list for the user instead. If the word is only in "
+                         "a text (a commit message, a note), write that text with the file tool and pass the file "
+                         "(git commit -F file). For a git alias, run the command it stands for.\n")
         return 2
     return 0
 
@@ -734,5 +433,5 @@ if __name__ == "__main__":
     try:
         code = main()
     except Exception:
-        code = 0
+        code = 0  # the away marker was never read, so the user is not known to be away: never block
     sys.exit(code)

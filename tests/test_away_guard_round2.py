@@ -1,4 +1,5 @@
-"""Regression tests for the second and third automated reviews of the away guard. Each test failed on 4ca57ae first."""
+"""Regression tests for the second and third automated reviews of the away guard. Each test failed on 4ca57ae first.
+Since round 3 (0.6.0) some commands these tests allowed are refused while away; each such line says so."""
 import importlib.util
 import json
 import os
@@ -23,10 +24,16 @@ def load():
 
 def check(refused, allowed, cwd=None):
     guard = load()
-    guard.CWD = cwd
-    wrong = [c for c in refused if not guard.refused(c)]
+    guard.CWD = cwd  # not read since round 3; kept so the old calls stay the same
+
+    def decide(c):
+        try:
+            return guard.refused(c)
+        except guard.TooMuch:  # too long or too deep: the hook refuses
+            return True
+    wrong = [c for c in refused if not decide(c)]
     assert not wrong, "should be refused: %r" % wrong
-    wrong = [c for c in allowed if guard.refused(c)]
+    wrong = [c for c in allowed if decide(c)]
     assert not wrong, "should pass: %r" % wrong
 
 
@@ -75,9 +82,10 @@ def test_git_alias_is_looked_up_in_the_repository_the_command_uses():
            "git -C /nonexistent/x pu", 'cd "$D" && git pu', "cd - && git pu", "env -C %s git pu" % aliased,
            "GIT_DIR=%s/.git git pu" % aliased,
            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p",
-           "git --config-env=alias.p=CMD p", 'git -C "$R" pu'],
-          ["git -C %s status" % aliased, "git -C %s lg" % aliased, "git -C %s pu" % plain, "git pu",
-           "cd %s && git lg" % aliased, "cd %s && git status" % plain], cwd=plain)
+           "git --config-env=alias.p=CMD p", 'git -C "$R" pu',
+           # allowed before round 3: every git subcommand that is not git's own is refused while away now
+           "git -C %s lg" % aliased, "git -C %s pu" % plain, "git pu", "cd %s && git lg" % aliased],
+          ["git -C %s status" % aliased, "cd %s && git status" % plain], cwd=plain)
 
 
 # 3 --------------------------------------------------------------------------------------------------------------
@@ -86,8 +94,10 @@ def test_shell_alias_keeps_its_tail_words():
     repo = new_repo()
     git(repo, "config", "alias.g", "!git")
     check(["git -c alias.p='!git' p push", "git -c ALIAS.P='!git' p push origin", "git g push",
-           "git config alias.q '!git'; git q push", "git config set alias.q '!git' && git q push"],
-          ["git -c alias.p='!git' p status", "git g log", "git -c alias.st=status st -s"], cwd=repo)
+           "git config alias.q '!git'; git q push", "git config set alias.q '!git' && git q push",
+           # allowed before round 3: an alias is refused while away, whatever it stands for
+           "git -c alias.p='!git' p status", "git g log", "git -c alias.st=status st -s"],
+          ["git status -s", "git log"], cwd=repo)
 
 
 # 4 --------------------------------------------------------------------------------------------------------------
@@ -97,11 +107,13 @@ def test_graphql_only_as_a_literal_read_query():
            "gh api graphql -f query=$Q", "gh api graphql -f id=1", "gh api graphql -F query=@-",
            'gh api graphql -f query="query A {a} $(cat m.graphql)" -f operationName=M',
            "gh api graphql -f query=`cat q`", "gh api graphql -f query='subscription { x }'",
-           "gh api graphql --raw-field query='mutation { x }'", "gh api graphql --input -"],
-          ["gh api graphql -f query='query($id:ID!){node(id:$id){id}}' -f id=1",
+           "gh api graphql --raw-field query='mutation { x }'", "gh api graphql --input -",
+           # allowed before round 3: every gh api field refuses while away now, a graphql read too
+           "gh api graphql -f query='query($id:ID!){node(id:$id){id}}' -f id=1",
            "gh api graphql -f query='{ viewer { login } }'", 'gh api graphql -f query="query { viewer { login } }"',
            "gh api graphql -F owner=a -f query='query($owner:String!){user(login:$owner){id}}'",
-           'gh api graphql -f query="query(\\$id:ID!){node(id:\\$id){id}}"'])
+           'gh api graphql -f query="query(\\$id:ID!){node(id:\\$id){id}}"'],
+          ["gh api repos/a/b/pulls", "gh api -X GET repos/a/b/issues"])
 
 
 # 5 --------------------------------------------------------------------------------------------------------------
@@ -180,8 +192,9 @@ def test_a_check_that_breaks_refuses_while_away():
 def test_container_push_behind_unknown_global_options():
     check(["podman --tmpdir /tmp/x push img", "podman --storage-opt a=b push img", "docker --context x push img",
            "docker -H tcp://x push img", "docker --debug push img", "podman --remote push img",
-           "podman --new-option v push img", "docker --future=1 push img"],
-          ["docker build -t push .", "docker run push", "podman --tmpdir /tmp/x ps", "docker --context x images",
+           "podman --new-option v push img", "docker --future=1 push img",
+           "docker build -t push .", "docker run push"],  # allowed before round 3: the word push anywhere refuses
+          ["docker build -t web .", "podman --tmpdir /tmp/x ps", "docker --context x images",
            "podman --storage-opt a=b build -t img ."])
 
 

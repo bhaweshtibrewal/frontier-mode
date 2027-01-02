@@ -29,10 +29,11 @@ AWAY_REFUSED = ["npm unpublish my-pkg@1.0.0", "docker-compose push", "docker-com
                 "npm run db:push", "pnpm db:push", "vercel ./app", "vercel .",
                 "gh api -X POST repos/a/b/merges -f base=main -f head=x", "gh api repos/a/b/merges -f base=main",
                 "gh api --method PUT repos/a/b/pulls/5/merge", "gh api repos/a/b/pulls -f title=x -f head=y",
-                "gh pr create --fill", "gh pr ready 5"]
-AWAY_ALLOWED = ["git --exec-path /tmp push", "gh api repos/a/b/pulls", "gh api repos/a/b/pulls/5/merge",
-                "gh api -X GET repos/a/b/pulls -f state=open", "gh pr view 5", "gh pr list", "vercel logs",
-                "npm run db:studio", "docker-compose up -d", "docker-compose ps"]
+                "gh pr create --fill", "gh pr ready 5",
+                # allowed before 0.6.0 round 3: an outward word or tool name anywhere now refuses while away
+                "git --exec-path /tmp push", "gh api repos/a/b/pulls/5/merge", "gh api -X GET repos/a/b/pulls -f state=open",
+                "vercel logs"]
+AWAY_ALLOWED = ["gh api repos/a/b/pulls", "gh pr view 5", "gh pr list", "npm run db:studio", "docker-compose up -d", "docker-compose ps"]
 
 
 def test_away_guard_closes_review_bypasses():
@@ -57,8 +58,9 @@ def refused_and_allowed(refused, allowed):
 def test_away_guard_gh_api_short_flags_read_like_gh():
     refused_and_allowed(["gh api repos/a/b/merges -fbase=main -fhead=x", "gh api repos/a/b/merges -Fbase=main",
                          "gh api -X=POST repos/a/b/merges", "gh api -iXPOST repos/a/b/merges",
-                         "gh api -i -X=post repos/a/b/pulls/5/merge", "gh api -p x -XPOST repos/a/b/dispatches"],
-                        ["gh api -i repos/a/b", "gh api -XGET repos/a/b/pulls -fstate=open"])
+                         "gh api -i -X=post repos/a/b/pulls/5/merge", "gh api -p x -XPOST repos/a/b/dispatches",
+                         "gh api -XGET repos/a/b/pulls -fstate=open"],  # a field refuses since round 3, also with GET
+                        ["gh api -i repos/a/b", "gh api -XGET repos/a/b/pulls"])
 
 
 def test_away_guard_gh_pr_subcommand_after_options_and_new():
@@ -72,17 +74,19 @@ def test_away_guard_gh_api_refuses_every_write_but_graphql_reads():
                          "gh api -X DELETE repos/a/b", "gh api -X PUT repos/a/b/contents/x.txt -f message=m",
                          "gh api repos/a/b/git/refs -f ref=refs/heads/x -f sha=1",
                          "gh api graphql -f query='mutation { mergePullRequest(input:{}) { clientMutationId } }'",
-                         "gh api graphql --input q.json", "gh api graphql -F query=@q.graphql"],
-                        ["gh api graphql -f query='query { viewer { login } }'",
-                         "gh api graphql -F id=5 -f query='query($id:Int){x}'",
-                         "gh api repos/a/b/issues --paginate -q '.[].title'", "gh api -H 'Accept: x' repos/a/b/pulls"])
+                         "gh api graphql --input q.json", "gh api graphql -F query=@q.graphql",
+                         # since round 3 every gh api field refuses while away, a graphql read too
+                         "gh api graphql -f query='query { viewer { login } }'",
+                         "gh api graphql -F id=5 -f query='query($id:Int){x}'"],
+                        ["gh api repos/a/b/issues --paginate -q '.[].title'", "gh api -H 'Accept: x' repos/a/b/pulls"])
 
 
 def test_away_guard_compose_push_anywhere_behind_the_tool():
     refused_and_allowed(["podman-compose -f prod.yml push web", "podman-compose --project-name x push",
                          "docker-compose --ansi never push", "podman compose -f x.yml push",
-                         "podman --log-level debug push x", "podman --connection x compose push"],
-                        ["docker-compose up push-svc", "podman compose up", "podman-compose -f prod.yml up -d"])
+                         "podman --log-level debug push x", "podman --connection x compose push",
+                         "docker-compose up push-svc"],  # the word push anywhere refuses since round 3
+                        ["podman compose up", "podman-compose -f prod.yml up -d"])
 
 
 def test_away_guard_wrappers_quoting_and_aliases():
@@ -92,10 +96,12 @@ def test_away_guard_wrappers_quoting_and_aliases():
                          "arch -arm64 git push", "xcrun git push", "su me -c 'git push'", "hub push",
                          "git send-pack origin main", "git http-push x", "git -c alias.x=push x",
                          "git -c alias.p='!git push' p", "git config alias.p push", "alias p='git push'; p",
-                         "gh alias set m 'pr merge'"],
+                         "gh alias set m 'pr merge'",
+                         # allowed before round 3: an unknown git subcommand and a word anywhere now refuse while away
+                         "git -c alias.st=status st", "find . -name '*.py' -exec grep -l deploy {} \\;"],
                         ["echo hi | bash -s", "git log | xargs echo", "bash -ce 'echo ok'", "env -S 'ls -la'",
-                         "watch -n 2 ls", "git config alias.st status", "git -c alias.st=status st", "alias ll='ls -l'",
-                         "gh alias set co 'pr checkout'", "find . -name '*.py' -exec grep -l deploy {} \\;",
+                         "watch -n 2 ls", "git config alias.st status", "alias ll='ls -l'",
+                         "gh alias set co 'pr checkout'", "find . -name '*.py' -exec grep -l lint {} \\;",
                          'git commit -m "note: a | sh b"', "echo ${HOME}/x", "sudo -u me ls"])
 
 
@@ -106,15 +112,13 @@ def test_away_guard_gh_write_subcommands():
                         ["gh workflow list", "gh run view 5", "gh repo view", "gh issue list", "gh secret list"])
 
 
-def test_away_guard_resolves_a_git_alias_from_the_config():
+def test_away_guard_refuses_every_git_alias():
+    # Since round 3 the config is not read: any git subcommand that is not git's own may be an alias and is refused
+    # while away. "git lg" passed before; it is refused now (run the command it stands for instead).
     guard = load("away_guard")
-    repo = new_repo()
-    git(repo, "config", "alias.pu", "push")
-    git(repo, "config", "alias.ship", "!git push origin HEAD")
-    git(repo, "config", "alias.lg", "log --oneline")
-    guard.CWD = repo
     assert guard.refused("git pu origin main") and guard.refused("git ship"), "an alias of push is a push"
-    assert not guard.refused("git lg") and not guard.refused("git status"), "other aliases pass"
+    assert guard.refused("git lg"), "any alias is refused while away"
+    assert not guard.refused("git status") and not guard.refused("git log --oneline"), "git's own reads pass"
 
 
 # pre-push --------------------------------------------------------------------------------------------------------
