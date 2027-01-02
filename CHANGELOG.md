@@ -24,30 +24,26 @@ files first and only what held was changed.
   `references/hooks.md`. Tool paths name the plugin's own `tools/` folder, never the user's project.
 - Fixed: while you were away, the away guard let through `npm unpublish`, `docker-compose push`, `npm run db:push`,
   `vercel ./app`, `gh pr create`, `gh pr ready` and `gh api` calls that merge, open a pull request, release or start a
-  workflow. `git --exec-path /tmp push` was checked and does not push.
+  workflow.
 - Fixed (security review of the away guard): `gh api` options are read the way gh reads them (`-fbase=main`,
-  `-X=POST`, `-iXPOST`); every `gh api` call that is not surely a read is refused while away, a graphql query without a
-  mutation still passes; `gh pr -R a/b merge` and `gh pr new` are refused; `push` anywhere behind `docker-compose`,
+  `-X=POST`, `-iXPOST`); every `gh api` call with a field or a write method is refused while away, a graphql read
+  too; `gh pr -R a/b merge` and `gh pr new` are refused; `push` anywhere behind `docker-compose`,
   `podman-compose` or `podman compose` is refused.
 - Fixed (attacker pass on the away guard): `bash -c -- 'git push'`, `bash -ce`, `find -exec`, `stdbuf`, `watch`,
   `parallel`, `arch`, `xcrun`, `su -c`, `env -S`, `sudo -u git git push`, text piped into a shell, `$'git'` and
-  `${X}git`, `hub push`, `git send-pack`, `git http-push`, git aliases (set in the command or already in the git
-  config) and `alias p='git push'` are refused. gh commands that comment on, close or open a pull request or issue,
-  start or rerun a workflow, sync, delete or edit a repo, set a secret or create a gist wait too.
+  `${X}git`, `hub push`, `git send-pack`, `git http-push`, every git alias and `alias p='git push'` are refused.
+  gh commands that comment on, close or open a pull request or issue, start or rerun a workflow, sync, delete or edit
+  a repo, set a secret or create a gist wait too.
 - Fixed (second and third review of the away guard): a long chain of wrappers made the check take minutes or crash,
-  so the hook ran out of time and the command ran. The scan is now linear with a memo, and a check that needs more
-  work, nests deeper or runs longer than its budget refuses, as does any error in the check while away. Also refused
-  now: `bash -euo pipefail -c 'git push'` (an `o` in a short option cluster takes the next word), a git alias in the
-  repository the command uses (`git -C`, `--git-dir`, `--work-tree`, `-c` and every `cd` target; an alias that can
-  not be looked up refuses an unknown subcommand), a shell alias with its tail (`git -c alias.p='!git' p push`), a
-  graphql call whose query is not literal read text (empty, from a file, with `$` outside single quotes or `$(...)`),
-  shell strings handed to `watch`, `parallel`, `flock` and `script` (also `su --command=`) and `push` behind any
-  docker or podman option the guard does not know.
+  so the hook ran out of time and the command ran. The check is now linear. A command it can not check (too long,
+  too deep, too tangled or an error) is refused while away. Also refused now: `bash -euo pipefail -c 'git push'`, a
+  git alias in any repository, `git -c alias.p='!git' p push`, shell strings handed to `watch`, `parallel`, `flock`
+  and `script` (also `su --command=`) and `push` behind any docker or podman option.
 - Changed (away guard, round 3): five reviews in a row found new ways past a guard that tried to read the shell exactly,
   so it no longer tries. While away it normalises the whole command once and refuses any outward word, outward tool,
   gh write or git subcommand that is not git's own, anywhere in the text. It is a seat belt, not a wall: false
   positives are accepted (a commit message that says push, `grep -r deploy`, `vercel logs`, any git alias), and the note
-  says how to go on. A command over 16,000 characters or nested too deep is refused in well under a second. Real
+  says how to go on. A command over 16,000 characters, nested too deep or too tangled to check is refused in well under a second. Real
   protection is branch protection and tokens without write rights.
 - Fixed: the pre-push hook let a push through when the hook itself failed, even with protected paths set. It refuses
   now whenever protected paths are set (or cannot be read); without them it still lets the push through and says so.

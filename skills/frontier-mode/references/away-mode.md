@@ -29,11 +29,11 @@ escapes, invisible characters and capitals. It refuses the command when any of t
 - a git subcommand that is not one of git's own, because a git alias can hide a push
 
 Only two local forms do not count: `git stash push` and `git merge-base`, and only when nothing else outward stands in
-the command. False positives are accepted while away: `git commit -m "push later"`, `grep -r deploy .`,
+the command and no shell, `xargs`, `parallel`, `eval` or `source` could hand those words to git. False positives are accepted while away: `git commit -m "push later"`, `grep -r deploy .`,
 `cargo build --release`, `cat vercel.json` and a git alias such as `git lg` are refused too. To go on, write the text
 with the file tool and pass the file (`git commit -F file`), use the file tools to read or search, run the command an
-alias stands for or add the command to the waiting list. A command too long or too deeply nested to check, or one
-that breaks the check, is refused as well.
+alias stands for or add the command to the waiting list. A command too long, too deeply nested or too tangled to check (a
+`$((...))`, an escaped backtick) is refused as well, and so is one that breaks the check.
 
 It does not see a command built at run time from a variable or from encoded text, an alias or function defined earlier,
 a script whose name says nothing, other web requests (`curl`) or a tool it does not know. Real protection is branch

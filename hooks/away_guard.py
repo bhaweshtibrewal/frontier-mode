@@ -19,7 +19,8 @@ the way the shell does (every such reader differs from the shell somewhere). It 
      method or a field (-f, -F, --field, --raw-field, --input); graphql with mutation; terraform or tofu with apply or
      destroy; pulumi up or destroy; kubectl, helm, twine, alembic, eas, supabase and hub with their writing words.
   3. A git command whose subcommand is not one of git's own is refused, because a git alias can hide a push.
-  4. Two local forms do not count: "stash push" and "merge-base". Any other outward word still refuses.
+  4. Two local forms do not count: "git stash push" and "git merge-base", and only when no shell, xargs, parallel,
+     eval or source word stands in the command (echo stash push | xargs -n1 git is a push). Any other word refuses.
 False positives are accepted while away: a commit message that says "push" is refused, the note says how to go on.
 What it does not see: a command built at run time from a variable or from encoded text, an alias or function defined
 earlier, a script whose name says nothing, other web requests (curl) and tools it does not know. For those the rule in
@@ -90,12 +91,15 @@ EXPANSION = re.compile(r"\$\{[^{}]*\}|\$\([^()]*\)|`[^`]*`|\$[a-z_][a-z0-9_]*|\$
 BRACE = re.compile(r"\{([^{}\s]*)\}")
 CHUNK = re.compile(r"[;&|()<>`\n]|[^\s;&|()<>`]+")
 WORD = re.compile(r"[a-z0-9]+")
-LOCAL_FORMS = re.compile(r"merge-base|(?<![a-z0-9])stash[ \t]+push(?![a-z0-9])")
+LOCAL_FORMS = re.compile(r"(?<![a-z0-9])git[ \t]+(?:merge-base|stash[ \t]+push)(?![a-z0-9-])")
+# Words that can hand text to git as a command (echo stash push | xargs -n1 git): the local forms do not count then.
+FEEDERS = SHELLS | {"xargs", "parallel", "eval", "source"}
+CUT = "\x01"  # stands where a quote or backslash was, so $NAME ends there as it does in the shell
 ESCAPES = {"a": "\a", "b": "\b", "e": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
 
 
 class TooMuch(Exception):
-    """The command is too long or too deep to check. It is refused."""
+    """The command is too long, too deep or too tangled to check. It is refused."""
 
 
 def _ansi_escape(text, i):
@@ -130,12 +134,14 @@ def _quote_pass(command):
         if quote == "'":
             if c == "'":
                 quote = ""
+                out.append(CUT)
             else:
                 out.append(c)
             i += 1
         elif quote == "$'":
             if c == "'":
                 quote = ""
+                out.append(CUT)
                 i += 1
             elif c == "\\":
                 ch, i = _ansi_escape(command, i + 1)
@@ -144,21 +150,26 @@ def _quote_pass(command):
                 out.append(c)
                 i += 1
         elif c == "\\":
+            out.append(CUT)
             if i + 1 < n and command[i + 1] != "\n":
                 out.append(command[i + 1])
             i += 2
         elif quote == '"':
             if c == '"':
                 quote = ""
+                out.append(CUT)
             else:
                 out.append(c)
             i += 1
         elif c == "$" and command.startswith("$'", i):
             quote, i = "$'", i + 2
+            out.append(CUT)
         elif c == "$" and command.startswith('$"', i):
             quote, i = '"', i + 2
+            out.append(CUT)
         elif c in "'\"":
             quote, i = c, i + 1
+            out.append(CUT)
         else:
             out.append(c)
             i += 1
@@ -173,8 +184,8 @@ def _plain(text):
 
 def normalise(command):
     """The whole command as plain lower-case text. Quote removal runs again for each level a nested shell would
-    read (bash -c "bash -c \\"..\\""), then every quote and backslash still left is dropped."""
-    if len(command) > MAX_WORK:
+    read (bash -c "bash -c \\"..\\""), then every quote and backslash still left is dropped. CUT marks where each stood until the views are made."""
+    if len(command) > MAX_WORK or "\\`" in command:  # an escaped backtick re-pairs the others once backslashes go
         raise TooMuch()
     text = _plain(command)
     for _ in range(MAX_SHELLS + 2):
@@ -182,17 +193,22 @@ def normalise(command):
         if new == text:
             break
         text = new
-    text = text.replace("'", "").replace('"', "").replace("\\", "")
+    text = text.replace("'", CUT).replace('"', CUT).replace("\\", CUT)
     return _plain(text).lower()
 
 
 def _strip_expansions(text, repl):
-    """Simple expansions deleted (repl "") or spaced out (repl " "). A few passes reach nested ones."""
+    """Simple expansions deleted (repl "") or spaced out (repl " "). A few passes reach nested ones. Nesting deeper than
+    that, or a $(, ${ or backtick left over that no pattern matches, is too tangled to check: refused."""
     for _ in range(8):
         new = EXPANSION.sub(repl, text)
         if new == text:
             break
         text = new
+    else:
+        raise TooMuch()
+    if "$(" in text or "${" in text or "`" in text:
+        raise TooMuch()
     return text
 
 
@@ -232,6 +248,8 @@ def _spell_braces(text):
             words = nxt
             if done:
                 break
+        else:
+            raise TooMuch()  # brace lists nested deeper than the loop spells out
         budget[0] -= sum(len(w) + 1 for w in words)
         if budget[0] < 0:
             raise TooMuch()
@@ -244,6 +262,7 @@ def _views(text):
     """The three readings of the normalised text (kept, deleted, spaced), brace lists spelled out in each."""
     views = []
     for v in (text, _strip_expansions(text, ""), _strip_expansions(text, " ")):
+        v = v.replace(CUT, "")
         views.append(v)
         if "{" in v:
             views.append(_spell_braces(v))
@@ -273,7 +292,7 @@ def _gh_api_writes(chunks):
     return False
 
 
-def _git_unknown(chunks):
+def _git_unknown(chunks, names=()):
     """True when a git command's subcommand is not one of git's own (it may be an alias of push)."""
     for i, c in enumerate(chunks):
         if c != "git" and not c.endswith("/git"):
@@ -282,6 +301,8 @@ def _git_unknown(chunks):
         while j < len(chunks) and chunks[j] not in SEPARATORS and chunks[j].startswith("-"):
             j += 2 if chunks[j] in GIT_VALUE else 1
         if j < len(chunks) and chunks[j] not in SEPARATORS and chunks[j] not in GIT_OWN:
+            return True
+        if (j == len(chunks) or chunks[j] in SEPARATORS) and FEEDERS & set(names):  # xargs git: its words come later
             return True
     return False
 
@@ -293,7 +314,8 @@ def _view_refused(view):
         raise TooMuch()
     tokens = WORD.findall(view)
     words = set(tokens) | {a + "-" + b for a, b in zip(tokens, tokens[1:])}
-    rest = WORD.findall(LOCAL_FORMS.sub(" ", view))  # the two local forms do not count, every other word does
+    # The two local forms do not count (every other word does). They count again when a feeder stands anywhere.
+    rest = tokens if words & FEEDERS else WORD.findall(LOCAL_FORMS.sub(" git ", view))
     if (set(rest) | {a + "-" + b for a, b in zip(rest, rest[1:])}) & OUTWARD:
         return True
     if words & OUTWARD_TOOLS:
@@ -307,7 +329,7 @@ def _view_refused(view):
             return True
         if "api" in words and (words & WRITE_METHODS or _gh_api_writes(chunks)):
             return True
-    return _git_unknown(chunks)
+    return _git_unknown(chunks, names)
 
 
 def refused(command):
@@ -399,8 +421,8 @@ def on_bash(data):
             deny = None
         hit = deny.search(command) is not None if deny else refused(command)
     except TooMuch:
-        sys.stderr.write("[frontier-mode away guard] Refused while the user is away: this command is too long or too "
-                         "deeply nested to check. Split it into smaller commands, or add it to the waiting list for "
+        sys.stderr.write("[frontier-mode away guard] Refused while the user is away: this command is too long, too "
+                         "deeply nested or too tangled to check. Split it into smaller commands, or add it to the waiting list for "
                          "the user.\n")
         return 2
     except Exception:

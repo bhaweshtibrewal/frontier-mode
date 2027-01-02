@@ -215,7 +215,12 @@ def test_away_guard_reads_every_part_of_the_command():
     spec = importlib.util.spec_from_file_location("away_guard_under_test", path)
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)
-    decide = getattr(guard, "refused", None) or (lambda c: __import__("re").search(guard.DEFAULT_DENY, c, 2))
+
+    def decide(command):
+        try:
+            return guard.refused(command)
+        except guard.TooMuch:  # too long, too deep or too tangled to check: the hook refuses
+            return True
     wrong = [c for c in REFUSED if not decide(c.replace("<NL>", "\n"))]
     assert not wrong, "allowed: %r" % wrong
     wrong = [c for c in ALLOWED if decide(c.replace("<NL>", "\n"))]

@@ -78,6 +78,23 @@ def test_spliced_words():
            "npm run deploy_prod", "./scripts/release.sh", "npm run db:push", "git send-pack x", "hub pull-request"])
 
 
+def test_a_name_followed_by_a_quote_or_backslash_ends_there():
+    # The shell ends $X at the quote, so npm pub$X'lish' runs npm publish when X is empty (seventh review pass).
+    check(["npm pub$X'lish'", 'gh pr mer$X"ge" 5', "ver$X\\cel --prod", "docker pu$X''sh img", "npm pub$X\\lish"],
+          ["echo $HOME/x", 'echo "$(git log -1)"', "echo ${HOME}"])
+
+
+def test_nesting_beyond_the_passes_refuses():
+    check(["npm pub$(:$(:$(:$(:$(:$(:$(:$(:$(:)))))))))lish", "npm pub$( (:) )lish", "npm pub$(: $((0)))lish",
+           "npm pub`: \\`:\\``lish", "echo " + "{a," * 9 + "b" + "}" * 9 + " git p{u,}sh"])
+
+
+def test_local_forms_do_not_feed_git():
+    check(["echo stash push | xargs -n1 git", 'xargs -n1 git <<< "stash push"', "echo pu | xargs git",
+           "bash -c 'git stash push'; echo merge-base", "eval git stash push", "echo stash push"],
+          ["git stash push", "git merge-base a b", "ls | xargs wc -l"])
+
+
 def test_tools_whose_only_job_is_outward():
     check(["vercel", "vercel --prod", "npx vercel ls", "wrangler whoami", "bunx wrangler@3 dev", "netlify status",
            "fly deploy", "flyctl deploy", "twine upload dist/*", "cargo publish", "gem push x.gem", "docker push img",

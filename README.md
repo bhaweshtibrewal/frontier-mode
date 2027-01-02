@@ -236,7 +236,7 @@ For each hook's job and its off switch, see "What this plugin changes" above.
 
 All hooks are plain Python (standard library only, Python 3.8 or newer). Every hook fails open:
 an error prints nothing and never blocks your session. The one exception is the away guard while
-you are away: a command it can not check (too long, too deeply nested or an error) is refused.
+you are away: a command it can not check (too long, too deeply nested, too tangled or an error) is refused.
 
 ### Settings
 
