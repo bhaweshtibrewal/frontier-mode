@@ -51,7 +51,16 @@ def safe_name(name, entry):
 
 
 def stem(word):
-    for suf in ("ing", "ers", "ies", "ed", "es", "er", "s"):
+    """A light stem that gives the singular and plural of a word the same form (class and classes, file and files)."""
+    if len(word) > 5 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 4 and re.search(r"(?:ss|x|z|ch|sh)es$", word):
+        return word[:-2]
+    if len(word) > 4 and word.endswith("s") and not re.search(r"(?:s|u|i)s$", word):
+        word = word[:-1]
+    if len(word) > 4 and word.endswith("e"):
+        word = word[:-1]  # release, releases, released and releasing meet at releas
+    for suf in ("ing", "ers", "ed", "er"):
         if len(word) > len(suf) + 3 and word.endswith(suf):
             return word[: -len(suf)]
     return word

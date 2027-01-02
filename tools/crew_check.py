@@ -6,6 +6,8 @@ The shared setup lives in the user's project:
                             shared style keys look_off, min_text_px, long_dash and serial_comma live here too.
                             Whoever saves sets updated: YYYY-MM-DD each time; staleness is judged from it.
   .crew/<member-slug>.md    answers one member needs beyond the profile
+  .crew/frontier-mode.md    Frontier Mode's own settings (window, wrap_at, autonomy, records, review_in, away_word,
+                            heavy_cap, updated); init creates it and check reports it when missing
   .crew/context/            state.md, resume.md, decisions.md, lessons.md, updates.md (+ index.md)
 
 Commands:
@@ -16,8 +18,10 @@ Commands:
   log   TEXT [--file updates|decisions|lessons] [--root .]
                                       append one dated line, time from the system clock
 
-Defaults you can change: FM_STALE_DAYS (90), FM_SPLIT_AT_CHARS (20000). Nothing that looks like a secret
-is ever written: store the NAME of an environment variable, never its value.
+Defaults you can change: FM_STALE_DAYS (90), FM_SPLIT_AT_CHARS (20000 characters, not bytes). Nothing that looks
+like a secret is ever written or printed: store the NAME of an environment variable, never its value. A key named
+like a secret (password, secret, token, api_key) is refused whatever its value. log takes a lock and replaces the
+file in one step, so two helpers logging at once never lose a line.
 """
 import argparse
 import datetime as dt
@@ -25,6 +29,12 @@ import difflib
 import os
 import re
 import sys
+import tempfile
+
+try:
+    import fcntl
+except ImportError:  # Windows: the replace below is still atomic, only the lock is skipped
+    fcntl = None
 
 CONTEXT_FILES = {
     "state.md": "# Current state\n\nOne screen: what is true now, what is in flight, who owns what.\n",
@@ -37,11 +47,24 @@ CONTEXT_FILES = {
 }
 PROFILE = ("# Project profile\n\nname:\nwhat_it_does:\naudience:\nstage:\nvoice:\nstack:\nmarkets:\nlimits:\n"
            "save_work_in:\noff_limits:\nlook_off:\nmin_text_px:\nlong_dash:\nserial_comma:\nupdated:\n\nNotes:\n")
+SETTINGS = ("# Frontier Mode settings\n\nwindow: 200k\nwrap_at: 140k\nautonomy: gated\nrecords: .crew/context\n"
+            "review_in: chat\naway_word: away\nheavy_cap: 3\nupdated:\n\nNotes:\n")
 KEY = re.compile(r"^\s*(?:[-*]\s+)?([A-Za-z][A-Za-z0-9_]*):[ \t]*(.*)$")  # the crew's scripts read the keys the same way
 NOTES = re.compile(r"^(?:## |Notes:\s*$)")
 SECRET = re.compile(r"(?i)(sk-[a-z0-9]{12,}|gh[pousr]_[a-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN|"
-                    r"\b[a-z0-9_]*(secret|password|token|api_key)\s*=\s*\S+|"
+                    r"\b[a-z0-9_]*(secret|password|passwd|token|api_key|apikey)\s*[=:]\s*\S+|"
                     r"\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{32,}\b)")
+
+
+SECRET_KEY = re.compile(r"(?i)(secret|password|passwd|token|api_?key)$")
+
+
+def redact(line):
+    """A line with anything that looks like a secret hidden, for printing."""
+    m = KEY.match(line.lstrip("+- "))
+    if m and (SECRET_KEY.search(m.group(1)) or SECRET.search(m.group(2)) or SECRET.search(line)):
+        return line[:len(line) - len(line.lstrip("+- "))] + m.group(1) + ": [hidden]"
+    return "[hidden line]" if SECRET.search(line) else line
 
 
 def stale_days():
@@ -103,6 +126,8 @@ def check(root):
         lines.append("profile.md: set%s%s" % (flag, ("; empty keys: " + ", ".join(empty)) if empty else ""))
     else:
         missing.append("profile.md")
+    if not os.path.isfile(os.path.join(crew, "frontier-mode.md")):
+        missing.append("frontier-mode.md")
     members = sorted(f[:-3] for f in os.listdir(crew) if f.endswith(".md") and f != "profile.md")
     for m in members:
         age = age_days(os.path.join(crew, m + ".md"))
@@ -113,7 +138,7 @@ def check(root):
         path = os.path.join(ctx, name)
         if not os.path.isfile(path):
             missing.append("context/" + name)
-        elif os.path.getsize(path) > split_at():
+        elif len(read(path)) > split_at():
             lines.append("context/%s: over the %d character cap, split it into parts and list them in index.md"
                          % (name, split_at()))
     print("crew check (%s)" % os.path.abspath(root))
@@ -128,6 +153,8 @@ def init(root, write):
     plan = []
     if not os.path.isfile(os.path.join(crew, "profile.md")):
         plan.append((os.path.join(crew, "profile.md"), PROFILE))
+    if not os.path.isfile(os.path.join(crew, "frontier-mode.md")):
+        plan.append((os.path.join(crew, "frontier-mode.md"), SETTINGS))
     for name, body in CONTEXT_FILES.items():
         path = os.path.join(crew, "context", name)
         if not os.path.isfile(path):
@@ -158,13 +185,14 @@ def merge(path, pairs, write):
         if not KEY.match(key + ":"):
             print("merge: bad key %r" % key, file=sys.stderr)
             return 2
-        if SECRET.search(value):
+        if SECRET.search(value) or SECRET.search("%s=%s" % (key, value)) or (SECRET_KEY.search(key) and value):
             print("merge: refused %s, the value looks like a secret. Store the environment variable NAME only." % key,
                   file=sys.stderr)
             return 2
         if keys.get(key):
             if keys[key] != value:
-                conflicts.append("%s: kept %r (proposed %r)" % (key, keys[key], value))
+                shown = lambda v: "[hidden]" if SECRET.search(v) or SECRET.search("%s=%s" % (key, v)) else v
+                conflicts.append("%s: kept %r (proposed %r)" % (key, shown(keys[key]), shown(value)))
             continue
         if key in keys:
             top = top_end(new_lines)
@@ -176,9 +204,18 @@ def merge(path, pairs, write):
             idx = max([i for i, l in enumerate(new_lines[:top]) if KEY.match(l)] or [top - 1]) + 1
             new_lines.insert(idx, "%s: %s" % (key, value))
         keys[key] = value
+    if new_lines != text.splitlines() and "updated" not in [p.split("=", 1)[0].strip().lower() for p in pairs]:
+        today = dt.date.today().isoformat()  # whoever saves sets updated: to today
+        top = top_end(new_lines)
+        spot = [i for i, l in enumerate(new_lines[:top]) if KEY.match(l) and KEY.match(l).group(1).lower() == "updated"]
+        if spot:
+            new_lines[spot[0]] = "updated: " + today
+        else:
+            idx = max([i for i, l in enumerate(new_lines[:top]) if KEY.match(l)] or [top - 1]) + 1
+            new_lines.insert(idx, "updated: " + today)
     result = end.join(new_lines) + end
     diff = list(difflib.unified_diff(text.splitlines(), result.splitlines(), path, path, lineterm=""))
-    print("\n".join(diff) if diff else "no change")
+    print("\n".join(redact(d) if not d.startswith(("---", "+++", "@@")) else d for d in diff) if diff else "no change")
     for c in conflicts:
         print("conflict, " + c)
     if write and diff:
@@ -196,16 +233,26 @@ def log(root, text, which):
     if not os.path.isfile(path):
         init(root, True)
     stamp = dt.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %Z")
-    body = open(path, encoding="utf-8").read().splitlines()
-    head = 0
-    for i, line in enumerate(body):
-        if line.startswith("- "):
-            head = i
-            break
-        head = i + 1
-    body.insert(head, "- %s %s" % (stamp, " ".join(text.split())))
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(body) + "\n")
+    folder = os.path.dirname(path)
+    with open(os.path.join(folder, ".log.lock"), "a") as lock:
+        if fcntl:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # held until the file is replaced, so no writer loses a line
+        body = read(path).splitlines()
+        head = 0
+        for i, line in enumerate(body):
+            if line.startswith("- "):
+                head = i
+                break
+            head = i + 1
+        body.insert(head, "- %s %s" % (stamp, " ".join(text.split())))
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".log-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(body) + "\n")
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
     print("logged to " + os.path.relpath(path, root))
     return 0
 

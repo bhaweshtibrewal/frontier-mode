@@ -44,14 +44,21 @@ def transcript(folder, tokens_list, sidechain_last=None):
 
 
 def run_tests(module_globals):
+    """Run every test_ function. Zero tests, or asserts switched off (python -O), is a failure, never a pass."""
+    if sys.flags.optimize:
+        print("FAIL asserts are switched off (python -O): run without -O")
+        return 1
     tests = sorted((k, v) for k, v in module_globals.items() if k.startswith("test_") and callable(v))
     failed = 0
     for name, fn in tests:
         try:
             fn()
             print("PASS", name)
-        except AssertionError as exc:
+        except Exception as exc:  # an error is a failure too, and the other tests still run
             failed += 1
-            print("FAIL", name, exc)
+            print("FAIL", name, "%s: %s" % (type(exc).__name__, exc))
     print("%d passed, %d failed" % (len(tests) - failed, failed))
+    if not tests:
+        print("FAIL no tests found")
+        return 1
     return 1 if failed else 0

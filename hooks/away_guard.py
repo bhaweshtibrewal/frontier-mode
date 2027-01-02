@@ -13,8 +13,10 @@ Where a command holds $(...), backticks, a here-document or $'...', a second loo
 nothing hides in them. It can refuse a harmless text that only mentions such a command. The note then says how to go on.
 
 It is a seat belt against mistakes, not a wall against somebody who wants around it.
-What it does not see: a command in a variable or in encoded text, an alias or a function, a script whose name does not say deploy, release, publish or migrate,
-a web request (curl, gh api) and a tool it does not know. For those the rule in references/away-mode.md holds, not
+Opening a pull request (gh pr create, gh pr ready) and gh api calls that merge, open a pull request, release or start a
+workflow are refused too. What it does not see: a command in a variable or in encoded text, an alias or a function, a
+script whose name does not say deploy, release, publish or migrate, other web requests (curl, other gh api calls) and a
+tool it does not know. For those the rule in references/away-mode.md holds, not
 this guard.
 
 Environment:
@@ -34,14 +36,14 @@ import shlex
 import stat
 import sys
 
-WORDS = re.compile(r"\b(?:publish|deploy|release|migrate|db\s+push)\b", re.I)
+WORDS = re.compile(r"\b(?:(?:un)?publish|deploy|release|migrate|db[\s:_-]push)\b", re.I)
 # Tools that publish or deploy: refused when one of WORDS stands anywhere behind them.
 TOOLS = set("npm pnpm yarn bun npx bunx cargo twine poetry uv gem gh wrangler vercel fly flyctl firebase netlify supabase "
             "prisma alembic rails rake knex flyway drizzle-kit serverless sls sam cdk gcloud aws az heroku railway eas "
             "fastlane make just mvn gradle gradlew manage.py artisan".split())
 # Tools whose first word decides.
 VERBS = {"git": {"push", "merge"}, "terraform": {"apply", "destroy"}, "tofu": {"apply", "destroy"},
-         "pulumi": {"up", "destroy"}, "docker": {"push"}, "podman": {"push"}, "gem": {"push"}, "drizzle-kit": {"push"},
+         "pulumi": {"up", "destroy"}, "docker": {"push"}, "docker-compose": {"push"}, "podman": {"push"}, "podman-compose": {"push"}, "gem": {"push"}, "drizzle-kit": {"push"},
          "kubectl": {"apply", "create", "delete", "replace", "patch", "scale", "set", "edit", "rollout"},
          "helm": {"install", "upgrade", "uninstall", "rollback"}}
 # Options that take the next word as their value, so that word is not the verb.
@@ -49,6 +51,7 @@ TAKES_VALUE = {"git": {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "-
                "kubectl": {"-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server"},
                "helm": {"-n", "--namespace", "--kube-context", "--kubeconfig"},
                "docker": {"-H", "--host", "-c", "--context", "-l", "--log-level", "--config"}, "gh": {"-R", "--repo"},
+               "docker-compose": {"-f", "--file", "-p", "--project-name", "--env-file", "--profile", "--project-directory"},
                "make": {"-C", "-f", "--directory", "--file", "--makefile"},
                "alembic": {"-c", "--config", "-n", "--name", "-x"}, "wrangler": {"-c", "--config", "-e", "--env", "--cwd"},
                "supabase": {"--workdir", "--profile"}, "vercel": {"-S", "--scope", "-t", "--token", "--cwd"}}
@@ -211,10 +214,13 @@ def _refused_part(words, depth):
         return True
     if tool == "docker" and first == "compose" and "push" in rest:
         return True
-    if tool == "gh" and first == "pr" and rest[1:2] == ["merge"]:
-        return True
-    if tool == "vercel" and ("--prod" in args or not rest and not set(args) & {"--version", "-v", "--help", "-h"}):
-        return True
+    if tool == "gh" and first == "pr" and rest[1:2] and rest[1] in ("merge", "create", "ready"):
+        return True  # opening a pull request speaks to other people, so it waits too
+    if tool == "gh" and first == "api":
+        return _gh_api_write(rest[1:])
+    if tool == "vercel" and ("--prod" in args or not set(args) & {"--version", "-v", "--help", "-h"} and (
+            not rest or rest[0] == "." or "/" in rest[0])):
+        return True  # vercel and vercel ./app deploy
     if tool in ("npm", "pnpm", "yarn", "bun") and first in ("exec", "dlx", "x"):
         return _refused_part(["npx"] + rest[1:], depth)
     if tool in RUNNERS:
@@ -228,6 +234,36 @@ def _refused_part(words, depth):
             return WORDS.search(tail) is not None
         return _live_script(rest[0]) if rest else False
     return _live_script(words[0])
+
+
+GH_WRITE_ENDPOINT = re.compile(r"(?:^|/)repos/[^/\s]+/[^/\s]+/(?:merges|pulls(?:/\d+/merge)?|releases|dispatches|"
+                               r"actions/workflows/[^/\s]+/dispatches)/?$")
+
+
+def _gh_api_write(args):
+    """gh api that merges, opens a pull request, releases or starts a workflow. A GET is never refused."""
+    method, fields, endpoint, i = "", False, "", 0
+    while i < len(args):
+        w = args[i]
+        if w in ("-X", "--method") and i + 1 < len(args):
+            method, i = args[i + 1].upper(), i + 2
+            continue
+        if w.startswith("--method="):
+            method = w.split("=", 1)[1].upper()
+        elif w.startswith("-X") and len(w) > 2:
+            method = w[2:].upper()
+        elif w in ("-f", "-F", "--field", "--raw-field", "--input") or w.startswith(("--field=", "--raw-field=", "--input=")):
+            fields = True
+            i += 1 if "=" in w else 2
+            continue
+        elif w in ("-H", "--header", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"):
+            i += 2
+            continue
+        elif not w.startswith("-") and not endpoint:
+            endpoint = w
+        i += 1
+    writes = method in ("POST", "PUT", "PATCH", "DELETE") or (fields and method in ("", "POST"))
+    return writes and GH_WRITE_ENDPOINT.search(endpoint.split("?")[0]) is not None
 
 
 def _live_script(path):

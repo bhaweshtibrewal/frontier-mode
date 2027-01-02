@@ -31,7 +31,7 @@ def test_again_reprints_saved_asks():
 def test_reply_without_asks_keeps_old_file():
     home = sandbox()
     run_hook("last_asks.py", stop(REPLY), home=home)
-    run_hook("last_asks.py", stop("All done. Next (me): nothing\nNext (you): nothing"), home=home)
+    run_hook("last_asks.py", stop("Still reading the logs, nothing new yet."), home=home)  # 0.6.0: "Next (you): nothing" clears
     rc, out, _ = run_hook("last_asks.py", prompt("Again."), home=home)
     assert "npm login" in out
 
@@ -108,6 +108,7 @@ ssh host "cd app && git merge main"
 GIT PUSH
 git subtree push --prefix x origin main
 gh pr merge 5 --squash
+gh pr create --title x
 gh -R a/b pr merge 5
 terraform apply
 terraform -chdir=infra apply -auto-approve
@@ -181,7 +182,6 @@ terraform plan
 kubectl get pods
 docker build .
 gh pr view 5
-gh pr create --title x
 vercel --version
 vercel logs
 twine check dist/*

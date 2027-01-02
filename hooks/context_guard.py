@@ -9,7 +9,8 @@ On PreToolUse for a helper launch it can also refuse two costly launches (exit 2
   - a fork (subagent_type "fork") while the context is above FM_FORK_MAX, because a fork carries
     the whole parent history
   - any helper launch above FM_BLOCK_AT unless a resume point was written in the last
-    FM_MARKER_TTL_MIN minutes (.crew/context/resume.md or handoff.md in the session folder)
+    FM_MARKER_TTL_MIN minutes: .crew/context/resume.md, or handoff.md in the session folder or a task folder up to
+    two levels below it. An untouched template (placeholders in <...> or the crew_check starter text) does not count.
 
 Set the client's auto-compact window ABOVE FM_WRAP_AT (wrap at about 75 percent of it) so state is
 saved before any compaction.
@@ -154,15 +155,52 @@ def wrap_text(tokens):
     )
 
 
+TEMPLATE_LINES = {"# resume point", "# handoff", "the exact next step, the files to open first and how to verify."}
+SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".next"}
+
+
+def _written(path):
+    """True when the file holds at least one real line: not a heading, not a <placeholder>, not starter text."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read(20000)
+    except OSError:
+        return False
+    for line in text.splitlines():
+        s = line.strip().lstrip("-* ").strip()
+        if not s or s.startswith("#") or s.lower() in TEMPLATE_LINES or re.fullmatch(r"(?:[\w ]+:\s*)?<[^>]*>\.?", s):
+            continue
+        return True
+    return False
+
+
+def _resume_candidates(cwd):
+    yield os.path.join(cwd, ".crew", "context", "resume.md")
+    yield os.path.join(cwd, "handoff.md")
+    seen = 0
+    for top in sorted(os.listdir(cwd)):
+        first = os.path.join(cwd, top)
+        if top in SKIP_DIRS or top.startswith(".") or not os.path.isdir(first) or os.path.islink(first):
+            continue
+        yield os.path.join(first, "handoff.md")
+        for sub in sorted(os.listdir(first))[:200]:
+            seen += 1
+            second = os.path.join(first, sub)
+            if seen > 2000:
+                return  # a huge tree: stop looking rather than slow the session
+            if sub not in SKIP_DIRS and not sub.startswith(".") and os.path.isdir(second) and not os.path.islink(second):
+                yield os.path.join(second, "handoff.md")
+
+
 def fresh_resume_point(cwd):
-    """True when a resume file in the session folder was written in the last MARKER_TTL_MIN minutes."""
+    """True when a written resume file was saved in the last MARKER_TTL_MIN minutes (see the module note)."""
     if not (isinstance(cwd, str) and os.path.isdir(cwd)):
         return False
     import time
     now = time.time()
-    for rel in (os.path.join(".crew", "context", "resume.md"), "handoff.md"):
+    for path in _resume_candidates(cwd):
         try:
-            if now - os.path.getmtime(os.path.join(cwd, rel)) <= MARKER_TTL_MIN * 60:
+            if now - os.path.getmtime(path) <= MARKER_TTL_MIN * 60 and _written(path):
                 return True
         except OSError:
             continue

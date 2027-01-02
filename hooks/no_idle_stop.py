@@ -12,9 +12,11 @@ A plan on the screen is not progress.
 
 The turn may end when:
   - the "Next (me):" line is missing, empty or says nothing / none / done
-  - the Next (me) list, or the lines after it, says the work is running (running, in the
-    background, started, launched, in progress)
-  - the reply holds "BLOCKED:" anywhere
+  - the Next (me) list, or the lines after it up to a "Next (you):" line, says the work is running
+    ("is running", "running in the background", started, launched, in progress). Words under
+    Next (you) never count, and "the running server" is not a job that runs.
+  - a line starts with "BLOCKED:" (also right after a bullet or the Next (me) label). A quoted
+    `BLOCKED:` inside a sentence does not count.
   - the hook already blocked once in this stop cycle (stop_hook_active)
 
 Environment:
@@ -32,7 +34,11 @@ import sys
 TAIL_BYTES = 2 * 1024 * 1024  # read only the end of a long transcript
 
 EMPTY = re.compile(r"^\W*(nothing|none|n/?a|done|no further work|-)?\W*$", re.I)
-RUNNING = re.compile(r"(?<!\bnot )(?<!\bnot yet )(?<!\bnever )(?<!n't )\b(running|in the background|started|launched|in progress|kicked off|underway)\b", re.I)
+NEG = r"(?<!\bnot )(?<!\bnot yet )(?<!\bnever )(?<!n't )"
+RUNNING = re.compile(NEG + r"\b(?:(?:is|are|now|still|already|keeps?|was|were)\s+running|running\s+(?:now|in the background|in a helper)|"
+                     r"in the background|started|launched|in progress|kicked off|underway)\b|\(running\)|^\W*running\b", re.I | re.M)
+BLOCKED = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?(?:Next \(me\):\s*(?:\*\*)?\s*)?BLOCKED:", re.M | re.I)
+OTHER_LABEL = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?Next \((?!me\))[^)]*\):", re.I)
 
 
 def last_text(data):
@@ -54,7 +60,7 @@ def last_text(data):
             obj = json.loads(raw)
         except ValueError:
             continue
-        if obj.get("type") != "assistant":
+        if not isinstance(obj, dict) or obj.get("type") != "assistant" or obj.get("isSidechain"):
             continue
         parts = (obj.get("message") or {}).get("content") or []
         if isinstance(parts, str):
@@ -70,7 +76,7 @@ def last_text(data):
 def self_items(text):
     """(items, tail) for the agent's own Next list, or None when there is no such list.
 
-    tail is every line from the label to the end of the reply, used for the running check."""
+    tail is every line from the label up to the next "Next (you):" line, used for the running check."""
     labels = os.environ.get("FM_SELF_LABELS") or "Next (me):"
     alt = "|".join(re.escape(x.strip()) for x in labels.split("|") if x.strip())
     head = re.compile(r"^\s*(?:[-*]\s*)?(?:\*\*)?(?:%s)(?:\*\*)?\s*(.*)$" % alt, re.I)
@@ -85,7 +91,12 @@ def self_items(text):
                 items.append(nxt.strip())
             else:
                 break
-        return " ".join(i for i in items if i), "\n".join(lines[idx:])
+        own = []
+        for line in lines[idx:]:
+            if own and OTHER_LABEL.match(line):
+                break
+            own.append(line)
+        return " ".join(i for i in items if i), "\n".join(own)
     return None
 
 
@@ -102,7 +113,7 @@ def main():
     items, tail = found
     if EMPTY.match(items.replace("*", "")):
         return 0
-    if "BLOCKED:" in text or RUNNING.search(tail):
+    if BLOCKED.search(text) or RUNNING.search(tail):
         return 0
     print(json.dumps({
         "decision": "block",
