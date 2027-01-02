@@ -599,10 +599,17 @@ def _invocation(chunks, i):
         if c == "&" and (chunks[j - 1] in ("<", ">") or chunks[j + 1:j + 2] == [">"]):
             j += 1
             continue
-        if c in COMMAND_BREAK or c.startswith("#"):  # a comment ends it: an exemption word there never counts
+        if c in COMMAND_BREAK:
             break
         j += 1
     return chunks[i:j]
+
+
+def _before_comment(call):
+    """The part of an invocation before a word that starts with #: an exemption word after it never counts. Flags that
+    refuse are still read over the whole invocation, so a quoted or escaped # can never hide them."""
+    cut = next((k for k, c in enumerate(call) if c.startswith("#")), len(call))
+    return call[:cut]
 
 
 def _remote(args):
@@ -636,8 +643,9 @@ def _segment_refused(view, feeders):
         if tool == "wrangler":
             if call[1:3] == ["deployments", "list"] or call[1:4] == ["d1", "migrations", "list"]:
                 continue
-            dry = [k for k, c in enumerate(call) if c == "--dry-run"]
-            if verb == "deploy" and dry and all(call[k + 1:k + 2] not in (["false"], ["0"]) for k in dry):
+            dry = [k for k, c in enumerate(_before_comment(call)) if c == "--dry-run"]
+            if verb == "deploy" and dry and all(call[k + 1:k + 2] not in (["false"], ["0"]) for k, c in enumerate(call)
+                                                if c == "--dry-run"):
                 chunks[i + 1] = ""
                 continue
         return True
@@ -649,7 +657,7 @@ def _segment_refused(view, feeders):
     # The first command only, and only up to its end: a GET there says nothing about a later gh api.
     if names[:2] == ["gh", "api"]:
         call = _invocation(chunks, 0)
-        if not _gh_api_writes(call):
+        if not _gh_api_writes(call) and not _gh_api_writes(_before_comment(call)):
             chunks = [c[:-6] if k < len(call) and c.endswith("/merge") else c for k, c in enumerate(chunks)]
     view = " ".join(chunks)
     tokens = WORD.findall(view)
@@ -668,7 +676,7 @@ def _segment_refused(view, feeders):
     if "gh" in words:
         if any(group in words and words & verbs for group, verbs in GH_WRITES.items()):
             return True
-        if "api" in words and (_gh_api_writes(chunks) or any(
+        if "api" in words and (_gh_api_writes(chunks) or _gh_api_writes(_before_comment(chunks)) or any(
                 _gh_api_writes(_invocation(chunks, k)) for k, n in enumerate(names) if n == "gh")):
             return True
     return False
