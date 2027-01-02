@@ -367,6 +367,13 @@ Yes. It is licensed under Apache-2.0, so it can be used, changed and shared, in 
 <details>
 <summary><b>Every install route, use and tests</b></summary>
 
+## Use it with
+
+- **Claude Code:** install the plugin (below) for the skill and the hooks.
+- **Any agent that loads `SKILL.md` folders** (the open Agent Skills format): copy `skills/frontier-mode/` into its skills
+  folder. You get the method without the hooks.
+- **Any other agent:** copy `AGENTS.md` to the root of a repo, or merge its sections into the one you have.
+
 ## Install
 
 ### Claude Code plugin marketplace
