@@ -4,6 +4,7 @@
 
 Away guard only (still experimental and off unless `FM_AWAY_GUARD=on`). From an outside review of 0.6.0.
 
+- A comment never grants the dry run or read exemption, and `wrangler dev -r=<value>` counts as remote.
 - Catches a registry export from any docker build form (`docker build -o type=registry`, `buildx b`, global options,
   every `-o` and `--output` spelling) and mail, mailx or sendmail run inside `sh -c` or `find -exec`.
 - Checks each command of a chain on its own: `terraform plan && git apply x.patch` passes, `terraform plan && kubectl

@@ -599,7 +599,7 @@ def _invocation(chunks, i):
         if c == "&" and (chunks[j - 1] in ("<", ">") or chunks[j + 1:j + 2] == [">"]):
             j += 1
             continue
-        if c in COMMAND_BREAK:
+        if c in COMMAND_BREAK or c.startswith("#"):  # a comment ends it: an exemption word there never counts
             break
         j += 1
     return chunks[i:j]
@@ -608,7 +608,7 @@ def _invocation(chunks, i):
 def _remote(args):
     """wrangler dev with --remote, --remote=<anything but false>, -r or a short flag cluster holding r (-rl)."""
     return any(c == "--remote" or (c.startswith("--remote=") and c != "--remote=false")
-               or re.fullmatch(r"-[a-z]*r[a-z]*", c) for c in args)
+               or (re.match(r"-[a-z0-9]*r", c) and c != "-r=false") for c in args)
 
 
 def _segment_refused(view, feeders):
