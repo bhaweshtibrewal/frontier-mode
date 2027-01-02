@@ -12,9 +12,9 @@ work an away run unless the user used the word. The away guard hook sets a marke
   piece. The limit is a ceiling: more pieces at once, never more helpers for one piece.
 - Each lane works on its own branch or worktree.
 - Never push, merge into a shared branch, apply a live migration, change a live setting, take an open decision or
-  mark anything verified live. The away guard refuses the common commands, opening a pull request and `gh api` calls that
-  merge or release; the rule covers the rest. It does not see an alias, a script whose name does not say deploy,
-  release, publish or migrate, other web requests (`curl`, other `gh api` calls) or a tool it does not know.
+  mark anything verified live. The away guard refuses the common commands, opening or commenting on a pull request or issue
+  and every `gh api` call that is not a read; the rule covers the rest. It does not see a shell alias, a script whose
+  name does not say deploy, release, publish or migrate, other web requests (`curl`) or a tool it does not know.
 - A refused action becomes a written command in the one waiting list, with one line on what it does.
 
 ## The one waiting list

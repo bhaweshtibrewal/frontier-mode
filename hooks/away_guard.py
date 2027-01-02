@@ -13,11 +13,14 @@ Where a command holds $(...), backticks, a here-document or $'...', a second loo
 nothing hides in them. It can refuse a harmless text that only mentions such a command. The note then says how to go on.
 
 It is a seat belt against mistakes, not a wall against somebody who wants around it.
-Opening a pull request (gh pr create, gh pr ready) and gh api calls that merge, open a pull request, release or start a
-workflow are refused too. What it does not see: a command in a variable or in encoded text, an alias or a function, a
-script whose name does not say deploy, release, publish or migrate, other web requests (curl, other gh api calls) and a
-tool it does not know. For those the rule in references/away-mode.md holds, not
-this guard.
+gh commands that open, merge, close or comment on a pull request or issue, start a workflow, sync or delete a repo or
+set a secret are refused too. So is every gh api call that is not surely a read (a graphql query without a mutation
+is a read). A git alias is looked up in the git config of the session's folder; an alias set in the same command (git -c
+alias.x=push, git config alias.x push, alias p='git push') counts. Wrappers (sudo, env, env -S, xargs, find -exec, watch,
+stdbuf, su -c, bash -c) and text piped into a shell are read too. What it does not see: a command in a variable or in
+encoded text, a shell alias or function defined earlier, a gh alias defined earlier, a script whose name does not say
+deploy, release, publish or migrate, other web requests (curl) and a tool it does not know. For those the rule in
+references/away-mode.md holds, not this guard.
 
 Environment:
   FM_AWAY_GUARD      set to 0 to turn the hook off
@@ -33,6 +36,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import stat
 import sys
 
@@ -42,12 +46,13 @@ TOOLS = set("npm pnpm yarn bun npx bunx cargo twine poetry uv gem gh wrangler ve
             "prisma alembic rails rake knex flyway drizzle-kit serverless sls sam cdk gcloud aws az heroku railway eas "
             "fastlane make just mvn gradle gradlew manage.py artisan".split())
 # Tools whose first word decides.
-VERBS = {"git": {"push", "merge"}, "terraform": {"apply", "destroy"}, "tofu": {"apply", "destroy"},
+VERBS = {"git": {"push", "merge", "send-pack", "http-push"}, "hub": {"push", "merge", "pull-request", "release"}, "terraform": {"apply", "destroy"}, "tofu": {"apply", "destroy"},
          "pulumi": {"up", "destroy"}, "docker": {"push"}, "docker-compose": {"push"}, "podman": {"push"}, "podman-compose": {"push"}, "gem": {"push"}, "drizzle-kit": {"push"},
          "kubectl": {"apply", "create", "delete", "replace", "patch", "scale", "set", "edit", "rollout"},
          "helm": {"install", "upgrade", "uninstall", "rollback"}}
 # Options that take the next word as their value, so that word is not the verb.
 TAKES_VALUE = {"git": {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"},
+               "hub": {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"},
                "kubectl": {"-n", "--namespace", "--context", "--kubeconfig", "--cluster", "--user", "-s", "--server"},
                "helm": {"-n", "--namespace", "--kube-context", "--kubeconfig"},
                "docker": {"-H", "--host", "-c", "--context", "-l", "--log-level", "--config"}, "gh": {"-R", "--repo"},
@@ -61,7 +66,22 @@ OWN_WORDS = {"twine": r"upload", "alembic": r"upgrade|downgrade", "wrangler": r"
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
 RUNNERS = SHELLS | {"source", ".", "python", "python3", "node", "ruby", "perl", "php", "deno", "tsx", "ts-node"}
 WRAPPERS = {"sudo", "env", "command", "exec", "nohup", "time", "nice", "timeout", "gtimeout", "xargs", "caffeinate", "doas",
-            "then", "do", "else", "if", "elif", "while", "until", "!", "{", "npx", "bunx", "uvx", "pipx"}
+            "then", "do", "else", "if", "elif", "while", "until", "!", "{", "npx", "bunx", "uvx", "pipx", "stdbuf", "watch",
+            "parallel", "flock", "ionice", "taskset", "setsid", "unbuffer", "chronic", "arch", "xcrun", "script",
+            "proxychains", "proxychains4", "torsocks", "su", "runuser"}
+# gh subcommands that push, merge, publish, change a live setting or speak to other people.
+GH_WRITES = {"pr": {"merge", "create", "new", "ready", "close", "reopen", "comment", "review", "edit"},
+             "issue": {"create", "new", "comment", "close", "reopen", "edit", "delete", "transfer"},
+             "workflow": {"run", "enable", "disable"}, "run": {"rerun", "cancel", "delete"},
+             "repo": {"sync", "delete", "archive", "unarchive", "rename", "edit", "create", "new", "fork"},
+             "secret": {"set", "delete", "remove"}, "variable": {"set", "delete", "remove"},
+             "gist": {"create", "new", "edit", "delete"}, "label": {"create", "edit", "delete", "clone"}}
+# Git commands of its own: an alias can not take their names, so they are never looked up.
+GIT_OWN = set("status log diff add commit show branch checkout switch fetch pull rebase stash reset restore rev-parse worktree "
+              "tag remote config init clone cherry-pick blame grep ls-files describe clean mv rm cherry rev-list merge-base "
+              "show-ref for-each-ref submodule bisect reflog apply am format-patch gc notes revert shortlog help version "
+              "ls-remote cat-file hash-object update-index sparse-checkout maintenance".split())
+CWD = None  # the session's folder, set from the hook input, where git aliases are looked up
 SCRIPT = re.compile(r"(?:^|[-_.])(?:deploy|release|publish|migrate)(?:$|[-_.])", re.I)
 NOT_LIVE = re.compile(r"(?:^|[-_.])(?:test|tests|spec|check|dry|preview)(?:$|[-_.])", re.I)
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
@@ -142,12 +162,14 @@ COMMON_WORDS = {"make", "just", "gem", "bun", "fly", "sam", "rails", "source", "
 
 
 # Shell text that can carry a command inside quotes or move the quotes themselves.
-CAN_HIDE = re.compile(r"\$\(|`|<<|[<>]\(|\$'")
+CAN_HIDE = re.compile(r"\$\(|`|<<|[<>]\(|\$['\"{]|\|\s*(?:\S*/)?(?:sudo\s+)?(?:%s|xargs|parallel|eval|source)\b"
+                      % "|".join(SHELLS))
 
 
 def mentioned(command):
     """True when a guarded command stands anywhere in the text, also inside quotes, here-documents and $(...)."""
-    text = re.sub(r"[\"'\\]", "", command.replace("\\\n", " "))
+    text = re.sub(r"\$(?=[\"'])|\$\{\w*\}", "", command.replace("\\\n", " "))  # $'git' and ${X}git are git
+    text = re.sub(r"[\"'\\]", "", text)
     known = TOOLS | set(VERBS) | RUNNERS | WRAPPERS | {"eval", "ssh"}
     for part in re.split(r"[\n;&|()`{}<>]+", text):
         words = part.split()
@@ -195,11 +217,29 @@ def _refused_part(words, depth):
         if args[lead:lead + 1] == ["-m"]:
             return _refused_part(args[lead + 1:], depth)
     if tool in WRAPPERS:
+        if tool in ("su", "runuser", "script"):  # su -c 'git push', script -c 'git push'
+            for i, w in enumerate(args[:-1]):
+                if w in ("-c", "--command") and refused(args[i + 1], depth + 1):
+                    return True
+        if tool == "env":  # env -S 'git push' splits its text into a command
+            for i, w in enumerate(args):
+                text = args[i + 1] if w in ("-S", "--split-string") and i + 1 < len(args) else (
+                    w.split("=", 1)[1] if w.startswith("--split-string=") else w[2:] if w.startswith("-S") else "")
+                if text and refused(text, depth + 1):
+                    return True
         known = TOOLS | set(VERBS) | RUNNERS | WRAPPERS | {"eval", "ssh"}
+        # Every place a program can start: sudo -u git git push starts at the second git.
+        return any(_refused_part(args[i:], depth) for i, w in enumerate(args)
+                   if os.path.basename(w).lower() in known or SCRIPT.search(os.path.basename(w)))
+    if tool == "find":  # find . -exec git push \;
         for i, w in enumerate(args):
-            if os.path.basename(w).lower() in known or SCRIPT.search(os.path.basename(w)):
-                return _refused_part(args[i:], depth)
+            if w in ("-exec", "-execdir", "-ok", "-okdir"):
+                end = next((j for j in range(i + 1, len(args)) if args[j] in (";", "+")), len(args))
+                if _refused_part(args[i + 1:end], depth):
+                    return True
         return False
+    if tool == "alias":  # alias p='git push'; p
+        return any(refused(w.split("=", 1)[1], depth + 1) for w in args if "=" in w)
     if tool == "eval":
         return refused(tail, depth + 1)
     if tool == "ssh":
@@ -208,16 +248,25 @@ def _refused_part(words, depth):
     first = rest[0].lower() if rest else ""
     if first in VERBS.get(tool, ()):
         return True
+    if tool in ("git", "hub") and _git_alias_refused(tool, args, rest, depth):
+        return True
     if tool in ("uv", "poetry") and first == "run":
         return _refused_part(verb(tool, rest[1:]), depth)
     if tool == "git" and first in ("subtree", "lfs") and rest[1:2] == ["push"]:
         return True
-    if tool == "docker" and first == "compose" and "push" in rest:
+    if tool in ("docker-compose", "podman-compose") and "push" in args:
+        return True  # options that take a value are many, so push anywhere behind the tool counts
+    if tool in ("docker", "podman") and first == "compose" and "push" in rest:
         return True
-    if tool == "gh" and first == "pr" and rest[1:2] and rest[1] in ("merge", "create", "ready"):
-        return True  # opening a pull request speaks to other people, so it waits too
     if tool == "gh" and first == "api":
         return _gh_api_write(rest[1:])
+    if tool == "gh" and first == "alias" and rest[1:2] == ["set"]:  # gh alias set m 'pr merge'
+        said = [w for w in verb("gh", rest[2:]) if not w.startswith("-")]
+        body = said[1] if len(said) > 1 else ""
+        return refused(body[1:] if body.startswith("!") else "gh " + body, depth + 1) if body else False
+    if tool == "gh" and first in GH_WRITES:
+        sub = verb("gh", rest[1:])  # gh pr -R a/b merge 5
+        return bool(sub) and sub[0].lower() in GH_WRITES[first]  # a pull request or comment speaks to other people
     if tool == "vercel" and ("--prod" in args or not set(args) & {"--version", "-v", "--help", "-h"} and (
             not rest or rest[0] == "." or "/" in rest[0])):
         return True  # vercel and vercel ./app deploy
@@ -225,8 +274,13 @@ def _refused_part(words, depth):
         return _refused_part(["npx"] + rest[1:], depth)
     if tool in RUNNERS:
         if tool in SHELLS:
-            for i, w in enumerate(args[:-1]):
-                if re.match(r"^-[a-z]*c$", w) and refused(args[i + 1], depth + 1):
+            lead = 0
+            while lead < len(args) and args[lead].startswith(("-", "+")) and args[lead] != "--":
+                lead += 2 if args[lead] in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file") else 1
+            flags = [w for w in args[:lead] if re.match(r"^-[A-Za-z]*c[A-Za-z]*$", w)]
+            if flags:  # bash -c -- 'git push', bash -ce 'git push'
+                start = args.index(flags[0]) + 1
+                if any(refused(w, depth + 1) for w in args[start:] if w != "--"):
                     return True
         if first == "manage.py" or first.endswith("/manage.py"):
             return WORDS.search(tail) is not None
@@ -236,34 +290,86 @@ def _refused_part(words, depth):
     return _live_script(words[0])
 
 
-GH_WRITE_ENDPOINT = re.compile(r"(?:^|/)repos/[^/\s]+/[^/\s]+/(?:merges|pulls(?:/\d+/merge)?|releases|dispatches|"
-                               r"actions/workflows/[^/\s]+/dispatches)/?$")
+GH_API_VALUE = {"--method", "--field", "--raw-field", "--input", "--header", "--jq", "--template", "--hostname", "--cache",
+                "--preview"}
+GH_API_SHORT_VALUE = set("XfFHqtp")
 
 
 def _gh_api_write(args):
-    """gh api that merges, opens a pull request, releases or starts a workflow. A GET is never refused."""
-    method, fields, endpoint, i = "", False, "", 0
+    """Every gh api call that is not surely a read, while away. Reads: GET or HEAD, or no method and no body.
+    A graphql query is a read when its text is in the command and holds no mutation. Options are read the way gh
+    reads them: -X=POST, -XPOST, -iXPOST, -fbase=main."""
+    method, values, body, endpoint, i = "", [], False, "", 0
     while i < len(args):
         w = args[i]
-        if w in ("-X", "--method") and i + 1 < len(args):
-            method, i = args[i + 1].upper(), i + 2
-            continue
-        if w.startswith("--method="):
-            method = w.split("=", 1)[1].upper()
-        elif w.startswith("-X") and len(w) > 2:
-            method = w[2:].upper()
-        elif w in ("-f", "-F", "--field", "--raw-field", "--input") or w.startswith(("--field=", "--raw-field=", "--input=")):
-            fields = True
-            i += 1 if "=" in w else 2
-            continue
-        elif w in ("-H", "--header", "-q", "--jq", "-t", "--template", "--hostname", "--cache", "-p", "--preview"):
-            i += 2
-            continue
-        elif not w.startswith("-") and not endpoint:
+        name, value = w, None
+        if w.startswith("--"):
+            name, _, value = w.partition("=") if "=" in w else (w, "", None)
+            if name in GH_API_VALUE and value is None:
+                value, i = (args[i + 1] if i + 1 < len(args) else ""), i + 1
+        elif w.startswith("-") and len(w) > 1:
+            name = ""
+            for k, ch in enumerate(w[1:], 1):
+                if ch in GH_API_SHORT_VALUE:
+                    name, value = "-" + ch, w[k + 1:]
+                    value = value[1:] if value.startswith("=") else value
+                    if not value and k + 1 == len(w):
+                        value, i = (args[i + 1] if i + 1 < len(args) else ""), i + 1
+                    break
+        elif not endpoint:
             endpoint = w
+        if name in ("-X", "--method"):
+            method = (value or "").strip().upper()
+        elif name in ("-f", "-F", "--field", "--raw-field"):
+            values.append((name, value or ""))
+            body = True
+        elif name == "--input":
+            values.append((name, "@" + (value or "")))
+            body = True
         i += 1
-    writes = method in ("POST", "PUT", "PATCH", "DELETE") or (fields and method in ("", "POST"))
-    return writes and GH_WRITE_ENDPOINT.search(endpoint.split("?")[0]) is not None
+    if method in ("GET", "HEAD") or (not method and not body):
+        return False
+    if endpoint.strip("/") == "graphql" and method in ("", "POST"):
+        from_file = any(n in ("-F", "--field", "--input") and "@" in v for n, v in values)
+        return from_file or any("mutation" in v.lower() for _, v in values)
+    return True
+
+
+def _git_alias(tool, name):
+    """The text of a git alias from the git config of the session's folder, or ""."""
+    if tool != "git" or not re.match(r"^[A-Za-z0-9][\w.-]*$", name) or name in GIT_OWN:
+        return ""
+    try:
+        out = subprocess.run(["git", "config", "--get", "alias." + name], capture_output=True, text=True, timeout=5,
+                             cwd=CWD if CWD and os.path.isdir(CWD) else None)
+        return out.stdout.strip() if out.returncode == 0 else ""
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+
+
+def _alias_refused(body, tail, depth):
+    if body.startswith("!"):  # a shell alias: !git push
+        return refused(body[1:], depth + 1)
+    return refused("git " + body + " " + " ".join(shlex.quote(w) for w in tail), depth + 1)
+
+
+def _git_alias_refused(tool, args, rest, depth):
+    """git -c alias.p=push p, git config alias.p push, and an alias already in the git config."""
+    i = 0
+    while i < len(args) - 1:
+        if args[i] == "-c" and args[i + 1].lower().startswith("alias.") and "=" in args[i + 1]:
+            if _alias_refused(args[i + 1].split("=", 1)[1], [], depth):
+                return True
+        i += 1
+    first = rest[0] if rest else ""
+    if first == "config":
+        said = [w for w in rest[1:] if not w.startswith("-")]
+        if said and said[0].lower().startswith("alias.") and len(said) > 1 and _alias_refused(said[1], [], depth):
+            return True
+    if depth > 3 or not first:
+        return False
+    body = _git_alias(tool, first)
+    return bool(body) and _alias_refused(body, rest[1:], depth)
 
 
 def _live_script(path):
@@ -338,6 +444,8 @@ def on_bash(data):
     marker = marker_path(data.get("session_id"))
     if not (safe_state_dir() and os.path.lexists(marker)):
         return 0
+    global CWD
+    CWD = data.get("cwd") if isinstance(data.get("cwd"), str) else None
     args = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
     command = args.get("command")
     if not isinstance(command, str):

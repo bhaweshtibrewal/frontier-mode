@@ -6,7 +6,7 @@
 | `wrap_trigger.py` | UserPromptSubmit | Wrap-up protocol when the whole message is `FM_WRAP_PHRASE` | `FM_WRAP_TRIGGER=0` |
 | `pre_compact.py` | PreCompact | Keeps the resume pointers in the compaction summary | `FM_PRE_COMPACT=0` |
 | `last_asks.py` | Stop, UserPromptSubmit | Saves shell commands and closing questions handed over; `FM_AGAIN_WORD` reprints them; `Next (you): nothing` clears them | `FM_LAST_ASKS=0` |
-| `away_guard.py` | UserPromptSubmit, PreToolUse (Bash) | After `FM_AWAY_WORD`, refuses common push, merge, publish, deploy, apply and migrate commands, opening a pull request and `gh api` calls that merge or release, until the user is back. It does not see aliases, other web requests or scripts with other names | `FM_AWAY_GUARD=0` |
+| `away_guard.py` | UserPromptSubmit, PreToolUse (Bash) | After `FM_AWAY_WORD`, refuses common push, merge, publish, deploy, apply and migrate commands, opening or commenting on a pull request or issue, starting a workflow and every `gh api` call that is not a read, until the user is back. Git aliases are looked up. It does not see shell aliases, other web requests or scripts with other names | `FM_AWAY_GUARD=0` |
 | `heavy_job_gate.py` | PreToolUse (Bash, Agent, Task) | Prints the capacity line before heavy jobs (a single-file test run and a read-only helper are not heavy); warns only | `FM_HEAVY_GATE=0` |
 | `no_idle_stop.py` | Stop | Blocks an idle stop once; only words in your own Next (me) items count as running, and `BLOCKED:` must start a line | `FM_NO_IDLE=0` |
 | `after_compact.py` | SessionStart (compact) | Re-read state files | `FM_AFTER_COMPACT=0` |

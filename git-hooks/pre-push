@@ -17,7 +17,9 @@ It refuses a push (exit 1) when:
      Notes ride along with the next code push instead of starting a deploy on their own.
 
 Set FM_PRE_PUSH=0 to skip the whole hook for one push. With protected paths set, a push whose files cannot be listed is
-refused. Any other internal error lets the push through and says so.
+refused. So is a push when the hook itself fails. Without protected paths an internal error lets the push through
+and says so. A new branch is checked commit by commit against what the remote being pushed to already has; a push to a
+bare URL checks the whole history.
 It looks at file names only: money or legal words inside another file are not seen.
 """
 import fnmatch
@@ -43,7 +45,7 @@ def config_list(key):
     return [v for v in git("config", "--get-all", key).splitlines() if v.strip()]
 
 
-def changed_files(local_sha, remote_sha):
+def changed_files(local_sha, remote_sha, remote=""):
     """Every path the push changes, the old name of a moved file too. None when git cannot list them."""
     if local_sha == ZERO:
         return []
@@ -51,8 +53,10 @@ def changed_files(local_sha, remote_sha):
         out = git_ok("diff", "--name-only", "--no-renames", "-z", remote_sha, local_sha)
         # None: the commit on the other side was never fetched, so nobody here can say what the push changes there.
         return None if out is None else [f for f in out.split("\0") if f]
-    # A new branch: every commit no remote has.
-    out = git_ok("rev-list", local_sha, "--not", "--remotes")
+    # A new branch: every commit the remote being pushed to does not have. Commits on another remote (a fork) still count.
+    # A bare URL or an odd name has no tracking refs here, so the whole history is checked.
+    named = remote and remote in git("remote").split() and not any(c in remote for c in "*?[")
+    out = git_ok("rev-list", local_sha, "--not", "--remotes=" + remote) if named else git_ok("rev-list", local_sha)
     if out is None:
         return None
     files = set()
@@ -90,7 +94,7 @@ def main():
         if code == 4:
             print("pre-push: CI minutes alert from FM_QUOTA_CMD. Pushing anyway; say so to the user.", file=sys.stderr)
     for local_ref, local_sha, remote_ref, remote_sha in updates:
-        files = changed_files(local_sha, remote_sha)
+        files = changed_files(local_sha, remote_sha, sys.argv[1] if len(sys.argv) > 1 else "")
         if files is None:
             if lock and os.environ.get("FM_PUSH_OVERRIDE") != "1":
                 print("pre-push: git could not list the changed files, so the protected paths were not checked. Run git "
@@ -114,6 +118,15 @@ if __name__ == "__main__":
     try:
         code = main()
     except Exception as exc:
-        print("pre-push: the hook failed (%s), nothing was checked" % type(exc).__name__, file=sys.stderr)
-        code = 0
+        try:
+            locked = bool(config_list("frontier.lockPaths"))
+        except Exception:
+            locked = True  # cannot tell, so the protected paths are treated as set
+        if locked:
+            print("pre-push: the hook failed (%s) and protected paths are set, so the push is refused: nothing was "
+                  "checked. After the user's yes, push once with FM_PRE_PUSH=0." % type(exc).__name__, file=sys.stderr)
+            code = 1
+        else:
+            print("pre-push: the hook failed (%s), nothing was checked" % type(exc).__name__, file=sys.stderr)
+            code = 0
     sys.exit(code)

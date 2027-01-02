@@ -43,6 +43,142 @@ def test_away_guard_closes_review_bypasses():
     assert not wrong, "refused: %r" % wrong
 
 
+
+# security round (SECURITY-REVIEW-away_guard.md and an attacker pass) -----------------------------------------------
+
+def refused_and_allowed(refused, allowed):
+    guard = load("away_guard")
+    wrong = [c for c in refused if not guard.refused(c)]
+    assert not wrong, "allowed: %r" % wrong
+    wrong = [c for c in allowed if guard.refused(c)]
+    assert not wrong, "refused: %r" % wrong
+
+
+def test_away_guard_gh_api_short_flags_read_like_gh():
+    refused_and_allowed(["gh api repos/a/b/merges -fbase=main -fhead=x", "gh api repos/a/b/merges -Fbase=main",
+                         "gh api -X=POST repos/a/b/merges", "gh api -iXPOST repos/a/b/merges",
+                         "gh api -i -X=post repos/a/b/pulls/5/merge", "gh api -p x -XPOST repos/a/b/dispatches"],
+                        ["gh api -i repos/a/b", "gh api -XGET repos/a/b/pulls -fstate=open"])
+
+
+def test_away_guard_gh_pr_subcommand_after_options_and_new():
+    refused_and_allowed(["gh pr -R a/b merge 5", "gh pr --repo a/b merge 5", "gh pr --repo=a/b create --fill",
+                         "gh pr new --fill"],
+                        ["gh pr -R a/b view 5", "gh pr checks 5", "gh pr checkout 5"])
+
+
+def test_away_guard_gh_api_refuses_every_write_but_graphql_reads():
+    refused_and_allowed(["gh api -X POST repos/a/b/releases/123", "gh api -X PATCH repos/a/b/releases/123",
+                         "gh api -X DELETE repos/a/b", "gh api -X PUT repos/a/b/contents/x.txt -f message=m",
+                         "gh api repos/a/b/git/refs -f ref=refs/heads/x -f sha=1",
+                         "gh api graphql -f query='mutation { mergePullRequest(input:{}) { clientMutationId } }'",
+                         "gh api graphql --input q.json", "gh api graphql -F query=@q.graphql"],
+                        ["gh api graphql -f query='query { viewer { login } }'",
+                         "gh api graphql -F id=5 -f query='query($id:Int){x}'",
+                         "gh api repos/a/b/issues --paginate -q '.[].title'", "gh api -H 'Accept: x' repos/a/b/pulls"])
+
+
+def test_away_guard_compose_push_anywhere_behind_the_tool():
+    refused_and_allowed(["podman-compose -f prod.yml push web", "podman-compose --project-name x push",
+                         "docker-compose --ansi never push", "podman compose -f x.yml push"],
+                        ["docker-compose up push-svc", "podman compose up", "podman-compose -f prod.yml up -d"])
+
+
+def test_away_guard_wrappers_quoting_and_aliases():
+    refused_and_allowed(["bash -c -- 'git push'", "bash -ce 'git push'", "find . -exec git push \\;", "stdbuf -oL git push",
+                         "watch git push", "parallel git push ::: a", "echo 'git push' | bash", "echo git push | sh",
+                         "$'git' push", "${X}git push", "sudo -u git git push", "env -S 'git push'",
+                         "arch -arm64 git push", "xcrun git push", "su me -c 'git push'", "hub push",
+                         "git send-pack origin main", "git http-push x", "git -c alias.x=push x",
+                         "git -c alias.p='!git push' p", "git config alias.p push", "alias p='git push'; p",
+                         "gh alias set m 'pr merge'"],
+                        ["echo hi | bash -s", "git log | xargs echo", "bash -ce 'echo ok'", "env -S 'ls -la'",
+                         "watch -n 2 ls", "git config alias.st status", "git -c alias.st=status st", "alias ll='ls -l'",
+                         "gh alias set co 'pr checkout'", "find . -name '*.py' -exec grep -l deploy {} \\;",
+                         'git commit -m "note: a | sh b"', "echo ${HOME}/x", "sudo -u me ls"])
+
+
+def test_away_guard_gh_write_subcommands():
+    refused_and_allowed(["gh workflow run ci.yml", "gh run rerun 5", "gh repo sync", "gh repo delete a/b --yes",
+                         "gh secret set KEY", "gh pr comment 5 -b x", "gh pr close 5", "gh issue create -t x",
+                         "gh gist create f.txt"],
+                        ["gh workflow list", "gh run view 5", "gh repo view", "gh issue list", "gh secret list"])
+
+
+def test_away_guard_resolves_a_git_alias_from_the_config():
+    guard = load("away_guard")
+    repo = new_repo()
+    git(repo, "config", "alias.pu", "push")
+    git(repo, "config", "alias.ship", "!git push origin HEAD")
+    git(repo, "config", "alias.lg", "log --oneline")
+    guard.CWD = repo
+    assert guard.refused("git pu origin main") and guard.refused("git ship"), "an alias of push is a push"
+    assert not guard.refused("git lg") and not guard.refused("git status"), "other aliases pass"
+
+
+# pre-push --------------------------------------------------------------------------------------------------------
+
+def git(cwd, *args):
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="test-user", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="test-user", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    return subprocess.run(["git"] + list(args), cwd=cwd, capture_output=True, text=True, env=env)
+
+
+def new_repo():
+    repo = sandbox()
+    git(repo, "init", "-q", "-b", "main")
+    open(os.path.join(repo, "app.py"), "w").write("x = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    return repo
+
+
+def run_pre_push(repo, stdin, remote="origin", env=None):
+    clean = {k: v for k, v in os.environ.items() if not k.startswith(("FM_", "PYTHON", "LC_", "LANG"))}
+    clean.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", LC_ALL="en_US.UTF-8", PYTHONUTF8="0")
+    clean.update(env or {})
+    proc = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "git-hooks", "pre-push"), remote, "x"],
+                          input=stdin, cwd=repo, capture_output=True, env=clean)
+    return proc.returncode, proc.stderr.decode("utf-8", "replace")
+
+
+def test_pre_push_fails_closed_when_protected_paths_are_set():
+    repo = new_repo()
+    broken = b"refs/heads/main \xff\xfe 0 0\n"  # stdin that can not be read as text makes the hook itself fail
+    rc, err = run_pre_push(repo, broken)
+    assert rc == 0 and "hook failed" in err, "no lock: still open, and it says so (%s)" % err
+    git(repo, "config", "--add", "frontier.lockPaths", "billing/*")
+    rc, err = run_pre_push(repo, broken)
+    assert rc == 1 and "refused" in err, err
+
+
+def test_pre_push_new_branch_checks_commits_the_pushed_remote_lacks():
+    repo, origin, fork = new_repo(), sandbox(), sandbox()
+    git(origin, "init", "-q", "--bare")
+    git(fork, "init", "-q", "--bare")
+    git(repo, "remote", "add", "origin", origin)
+    git(repo, "remote", "add", "fork", fork)
+    git(repo, "push", "-q", "origin", "main")
+    git(repo, "config", "--add", "frontier.lockPaths", "billing/*")
+    git(repo, "checkout", "-q", "-b", "feature")
+    os.makedirs(os.path.join(repo, "billing"))
+    open(os.path.join(repo, "billing", "plans.py"), "w").write("PRICE = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "price")
+    sha = git(repo, "rev-parse", "HEAD").stdout.strip()
+    line = ("refs/heads/feature %s refs/heads/feature %s\n" % (sha, "0" * 40)).encode()
+    rc, err = run_pre_push(repo, line)
+    assert rc == 1 and "protected paths" in err, "a new branch is checked: %s" % err
+    git(repo, "push", "-q", "fork", "feature")  # the commit is on another remote, not on the one pushed to
+    rc, err = run_pre_push(repo, line)
+    assert rc == 1 and "protected paths" in err, "a commit on a fork is still new to origin: %s" % err
+    rc, err = run_pre_push(repo, line, remote=origin)
+    assert rc == 1, "a bare URL checks the whole history: %s" % err
+    git(repo, "checkout", "-q", "-b", "plain", "main")
+    plain = git(repo, "rev-parse", "HEAD").stdout.strip()
+    rc, err = run_pre_push(repo, ("refs/heads/plain %s refs/heads/plain %s\n" % (plain, "0" * 40)).encode())
+    assert rc == 0, "a new branch of commits origin has passes: %s" % err
+
 # no idle stop ----------------------------------------------------------------------------------------------------
 
 def idle(text):

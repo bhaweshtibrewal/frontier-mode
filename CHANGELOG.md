@@ -25,6 +25,19 @@ files first and only what held was changed.
 - Fixed: while you were away, the away guard let through `npm unpublish`, `docker-compose push`, `npm run db:push`,
   `vercel ./app`, `gh pr create`, `gh pr ready` and `gh api` calls that merge, open a pull request, release or start a
   workflow. `git --exec-path /tmp push` was checked and does not push.
+- Fixed (security review of the away guard): `gh api` options are read the way gh reads them (`-fbase=main`,
+  `-X=POST`, `-iXPOST`); every `gh api` call that is not surely a read is refused while away, a graphql query without a
+  mutation still passes; `gh pr -R a/b merge` and `gh pr new` are refused; `push` anywhere behind `docker-compose`,
+  `podman-compose` or `podman compose` is refused.
+- Fixed (attacker pass on the away guard): `bash -c -- 'git push'`, `bash -ce`, `find -exec`, `stdbuf`, `watch`,
+  `parallel`, `arch`, `xcrun`, `su -c`, `env -S`, `sudo -u git git push`, text piped into a shell, `$'git'` and
+  `${X}git`, `hub push`, `git send-pack`, `git http-push`, git aliases (set in the command or already in the git
+  config) and `alias p='git push'` are refused. gh commands that comment on, close or open a pull request or issue,
+  start or rerun a workflow, sync, delete or edit a repo, set a secret or create a gist wait too.
+- Fixed: the pre-push hook let a push through when the hook itself failed, even with protected paths set. It refuses
+  now whenever protected paths are set (or cannot be read); without them it still lets the push through and says so.
+- Fixed: a new branch skipped commits that any other remote (a fork) already had. It is checked against the remote being
+  pushed to; a push to a bare URL checks the whole history.
 - Fixed: the no idle stop counted "running" under Next (you) or in "the running server", and a quoted `BLOCKED:`. It
   also read helper records from the transcript.
 - Fixed: `again` saved any unmarked code block as a command and any line with a question mark as a question. Only shell
