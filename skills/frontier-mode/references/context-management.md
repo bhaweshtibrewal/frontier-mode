@@ -19,8 +19,8 @@ tidy and resumes from it. The rule underneath everything: the files on disk are 
     updates.md          one dated line per event, newest first
 ```
 
-Create it with `python3 -I TOOLS/crew_check.py init --root . --write` (a dry run without `--write`). `TOOLS` is the plugin's `tools/` folder, two levels above the skill's folder, or
-`tools/` in a clone. It never
+Create it with `python3 -I TOOLS/crew_check.py init --root . --write` (a dry run without `--write`). `TOOLS` is the plugin's `tools/` folder, two levels above the skill's folder. In a clone it
+is `tools/`. It never
 overwrites a file that exists.
 
 ## Save the moment it happens

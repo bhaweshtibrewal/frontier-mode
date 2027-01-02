@@ -10,7 +10,7 @@ HANDOFF
 - Verified: <each check as command, exit code and counts>
 - Not verified: <what was not checked>
 - Next: <the next step, or "none">
-- FAILED-APPROACHES: <what did not work, why and under which conditions, or "none">
+- FAILED-APPROACHES: <what did not work and why (with the conditions) or "none">
 ```
 
 # handoff.md (folder file) template

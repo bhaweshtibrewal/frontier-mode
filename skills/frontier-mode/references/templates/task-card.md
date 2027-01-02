@@ -35,7 +35,7 @@ LIMITS
 - Headless browser only.
 
 FAILED APPROACHES (retry only if the conditions changed)
-- <what was tried, why it failed, the conditions at the time, or "none">
+- <what was tried and why it failed (with the conditions at the time) or "none">
 
 HAND-BACK
 End with the HANDOFF block from templates/handoff.md. Keep the report under about 1,500 characters.

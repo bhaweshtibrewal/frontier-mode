@@ -169,7 +169,7 @@ combined work. The next helper reads `FAILED-APPROACHES` first and retries one o
 - **Verify in the real UI** for UI work: open the page, use the flow, read the console. A screenshot alone is not proof.
 - **Re-run a helper's claimed test** before reporting it. A handoff is a claim, not evidence.
 - **Scope check.** Changed paths match the write list; no unrelated edits, no weakened or deleted assertions.
-- **Assumptions.** List the load-bearing ones, each with the cheapest check that would disprove it, and run it.
+- **Assumptions.** List the load-bearing ones with the cheapest check that would disprove each. Run those checks.
 - **Small edits too.** No paperwork, but the verify step always runs.
 
 ## 7. Preview early, done means in full
@@ -231,8 +231,8 @@ Next (you): <what waits on the user, or "nothing">
 ```
 
 If `Next (me)` names work that needs nothing from the user, **start it in the same turn**. Anything that needs the
-user's yes goes under `Next (you)`. End the turn only when everything is done, the next step is the user's, a named
-background job will notify you, or you are stuck: start a line with `BLOCKED:` and the reason. The no-idle-stop hook
+user's yes goes under `Next (you)`. End the turn only when everything is done or the next step is the user's or a named
+background job will notify you. When you are stuck, start a line with `BLOCKED:` and the reason. The no-idle-stop hook
 blocks a stop that breaks this rule, once per stop.
 
 Frontier Mode is the operating mode any AI agent can run in: it plans, delegates, saves context and keeps going. It is part of a crew of AI agents, each one the lead for its own job. Its operating guide also loads over MCP
